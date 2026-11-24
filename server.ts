@@ -656,52 +656,70 @@ app.delete('/api/quizzes/:id', (req, res) => {
 });
 
 // SEO and Google Search Console Routes
-app.get('/robots.txt', (_req, res) => {
+function getBaseUrl(req: express.Request): string {
+  const host = req.get('x-forwarded-host') || req.get('host');
+  const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
+  if (host) {
+    return `${proto}://${host}`;
+  }
+  return 'https://eduzone-games.vercel.app';
+}
+
+app.get('/robots.txt', (req, res) => {
+  const baseUrl = getBaseUrl(req);
   res.type('text/plain');
-  res.send(`User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/sitemap.xml\n`);
+  res.send(`User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${baseUrl}/sitemap.xml\n`);
 });
 
-app.get('/sitemap.xml', (_req, res) => {
+app.get('/sitemap.xml', (req, res) => {
+  const baseUrl = getBaseUrl(req);
+  const lastmod = new Date().toISOString().split('T')[0];
+  const staticPaths = [
+    { path: '/', changefreq: 'daily', priority: '1.0' },
+    { path: '/?tab=bank-soal', changefreq: 'daily', priority: '0.9' },
+    { path: '/?tab=creator', changefreq: 'weekly', priority: '0.8' },
+    { path: '/?tab=admin', changefreq: 'weekly', priority: '0.7' },
+    { path: '/?game=kuis-kilat', changefreq: 'weekly', priority: '0.8' },
+    { path: '/?game=labirin-kata', changefreq: 'weekly', priority: '0.7' },
+    { path: '/?game=kartu-cocok', changefreq: 'weekly', priority: '0.7' },
+    { path: '/?game=roda-putar', changefreq: 'weekly', priority: '0.7' },
+    { path: '/?game=duel-teman', changefreq: 'weekly', priority: '0.7' },
+    { path: '/?game=cetak-lks', changefreq: 'weekly', priority: '0.8' },
+  ];
+
+  const quizIds = [
+    'quiz-upload-1791697864789',
+    'custom-quiz-bi-kls-5-bab-3',
+    'custom-quiz-1790494135282',
+    'custom-quiz-1790493677200',
+    'custom-quiz-1790493038909',
+    'custom-quiz-1790634495615',
+    'custom-quiz-1791421130533',
+    'custom-quiz-1791239411981',
+    'custom-quiz-1791242986179',
+    'custom-quiz-1791173234225',
+    'custom-quiz-1790829260931',
+    'custom-quiz-1791109619087',
+    'custom-quiz-1790828816273',
+    'quiz-upload-1791698545303',
+    'custom-quiz-1791693713478',
+    'custom-quiz-1791503241979',
+    'custom-quiz-1792361665943',
+    'custom-quiz-1792334362820',
+    'quiz-idiom-ungkapan-populer',
+  ];
+
+  const urlsXml = [
+    ...staticPaths.map(
+      (item) => `  <url>\n    <loc>${baseUrl}${item.path}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>${item.changefreq}</changefreq>\n    <priority>${item.priority}</priority>\n  </url>`
+    ),
+    ...quizIds.map(
+      (id) => `  <url>\n    <loc>${baseUrl}/?quizId=${encodeURIComponent(id)}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.8</priority>\n  </url>`
+    ),
+  ].join('\n');
+
   res.type('application/xml');
-  res.send(`<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/</loc>
-    <lastmod>2026-10-13</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>1.0</priority>
-  </url>
-  <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/?tab=bank-soal</loc>
-    <lastmod>2026-10-13</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.9</priority>
-  </url>
-  <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/?tab=creator</loc>
-    <lastmod>2026-10-13</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/?tab=admin</loc>
-    <lastmod>2026-10-13</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/?game=kuis-kilat</loc>
-    <lastmod>2026-10-13</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/?game=cetak-lks</loc>
-    <lastmod>2026-10-13</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-</urlset>`);
+  res.send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlsXml}\n</urlset>`);
 });
 
 // Google Search Console HTML Verification Wildcard handler

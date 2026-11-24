@@ -6,7 +6,7 @@
   "framework": "vite",
   "rewrites": [
     {
-      "source": "/((?!api/).*)",
+      "source": "/((?!api/|sitemap\\.xml$|robots\\.txt$|google[a-zA-Z0-9]+\\.html$).*)",
       "destination": "/index.html"
     }
   ]

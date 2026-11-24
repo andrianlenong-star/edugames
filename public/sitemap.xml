@@ -2,72 +2,186 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <!-- Halaman Beranda Utama -->
   <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/</loc>
-    <lastmod>2026-10-13</lastmod>
+    <loc>https://eduzone-games.vercel.app/</loc>
+    <lastmod>2026-11-24</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
   </url>
 
   <!-- Bank Soal Pembelajaran Terlengkap -->
   <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/?tab=bank-soal</loc>
-    <lastmod>2026-10-13</lastmod>
+    <loc>https://eduzone-games.vercel.app/?tab=bank-soal</loc>
+    <lastmod>2026-11-24</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
   </url>
 
   <!-- Pembuat Kuis & Soal Edukasi Interaktif -->
   <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/?tab=creator</loc>
-    <lastmod>2026-10-13</lastmod>
+    <loc>https://eduzone-games.vercel.app/?tab=creator</loc>
+    <lastmod>2026-11-24</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
 
   <!-- Dashboard Guru & Manajemen Soal -->
   <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/?tab=admin</loc>
-    <lastmod>2026-10-13</lastmod>
+    <loc>https://eduzone-games.vercel.app/?tab=admin</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+
+  <!-- Mode Permainan Interaktif -->
+  <url>
+    <loc>https://eduzone-games.vercel.app/?game=kuis-kilat</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?game=labirin-kata</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?game=kartu-cocok</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?game=roda-putar</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?game=duel-teman</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?game=cetak-lks</loc>
+    <lastmod>2026-11-24</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
 
-  <!-- Mode Permainan Kuis Kilat -->
+  <!-- Paket Kuis & Bank Soal Kurikulum Merdeka -->
   <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/?game=kuis-kilat</loc>
-    <lastmod>2026-10-13</lastmod>
+    <loc>https://eduzone-games.vercel.app/?quizId=quiz-upload-1791697864789</loc>
+    <lastmod>2026-11-24</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
+    <priority>0.8</priority>
   </url>
-
-  <!-- Mode Permainan Labirin Kata -->
   <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/?game=labirin-kata</loc>
-    <lastmod>2026-10-13</lastmod>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-bi-kls-5-bab-3</loc>
+    <lastmod>2026-11-24</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
+    <priority>0.8</priority>
   </url>
-
-  <!-- Mode Permainan Kartu Cocok -->
   <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/?game=kartu-cocok</loc>
-    <lastmod>2026-10-13</lastmod>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1790494135282</loc>
+    <lastmod>2026-11-24</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
+    <priority>0.8</priority>
   </url>
-
-  <!-- Mode Permainan Roda Putar Keberuntungan -->
   <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/?game=roda-putar</loc>
-    <lastmod>2026-10-13</lastmod>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1790493677200</loc>
+    <lastmod>2026-11-24</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
+    <priority>0.8</priority>
   </url>
-
-  <!-- Generator Lembar Kerja Siswa (LKS PDF/Cetak) -->
   <url>
-    <loc>https://ais-pre-pmzx57gruf77apyjc56nz6-496673436177.asia-southeast1.run.app/?game=cetak-lks</loc>
-    <lastmod>2026-10-13</lastmod>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1790493038909</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1790634495615</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1791421130533</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1791239411981</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1791242986179</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1791173234225</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1790829260931</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1791109619087</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1790828816273</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?quizId=quiz-upload-1791698545303</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1791693713478</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1791503241979</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1792361665943</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?quizId=custom-quiz-1792334362820</loc>
+    <lastmod>2026-11-24</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://eduzone-games.vercel.app/?quizId=quiz-idiom-ungkapan-populer</loc>
+    <lastmod>2026-11-24</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
