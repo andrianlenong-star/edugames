@@ -5,6 +5,10 @@ import { QuestionImageUploader } from '../common/QuestionImageUploader';
 import { FormattedText } from '../common/FormattedText';
 import { sounds } from '../../utils/audio';
 import {
+  resolveMultipleChoiceCorrectIndex,
+  resolveComplexMultipleChoiceIndices,
+} from '../../utils/questionKeySync';
+import {
   ArrowUp,
   ArrowDown,
   Copy,
@@ -75,15 +79,22 @@ export const QuestionSingleEditor: React.FC<Props> = ({
               const currentOpts = q.options && q.options.length >= 2 ? q.options : ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'];
 
               if (newType === 'complex_multiple_choice') {
-                const indices = q.correctIndices && q.correctIndices.length > 0 
-                  ? q.correctIndices 
-                  : (q.correctIndex !== undefined ? [q.correctIndex] : [0, 1]);
+                const indices = resolveComplexMultipleChoiceIndices({
+                  options: currentOpts,
+                  correctIndices: q.correctIndices,
+                  correctIndex: q.correctIndex,
+                  correctAnswer: q.correctAnswer,
+                });
                 patch.options = currentOpts;
                 patch.correctIndices = indices;
                 patch.correctIndex = indices[0] ?? 0;
                 patch.correctAnswer = indices.map((i) => currentOpts[i] || '').filter(Boolean).join(', ');
               } else if (newType === 'multiple_choice') {
-                const cIdx = q.correctIndex !== undefined && q.correctIndex < currentOpts.length ? q.correctIndex : 0;
+                const cIdx = resolveMultipleChoiceCorrectIndex({
+                  options: currentOpts,
+                  correctIndex: q.correctIndex,
+                  correctAnswer: q.correctAnswer,
+                });
                 patch.options = currentOpts;
                 patch.correctIndex = cIdx;
                 patch.correctAnswer = currentOpts[cIdx] || currentOpts[0] || '';
@@ -170,15 +181,11 @@ export const QuestionSingleEditor: React.FC<Props> = ({
         const opts = q.options && q.options.length > 0 ? q.options : ['Opsi A', 'Opsi B', 'Opsi C', 'Opsi D'];
         const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
 
-        let effectiveCorrectIdx = 0;
-        if (q.correctIndex !== undefined && q.correctIndex >= 0 && q.correctIndex < opts.length) {
-          effectiveCorrectIdx = q.correctIndex;
-        } else {
-          const foundIdx = opts.findIndex(
-            (opt) => opt.trim().toLowerCase() === (q.correctAnswer || '').trim().toLowerCase()
-          );
-          if (foundIdx !== -1) effectiveCorrectIdx = foundIdx;
-        }
+        const effectiveCorrectIdx = resolveMultipleChoiceCorrectIndex({
+          options: opts,
+          correctIndex: q.correctIndex,
+          correctAnswer: q.correctAnswer,
+        });
 
         const handleSetCorrectOption = (optIdx: number) => {
           const targetOpt = opts[optIdx] || '';
@@ -413,24 +420,12 @@ export const QuestionSingleEditor: React.FC<Props> = ({
         const opts = q.options && q.options.length > 0 ? q.options : ['Opsi A', 'Opsi B', 'Opsi C', 'Opsi D'];
         const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
 
-        // Determine active correct indices accurately
-        let activeIndices: number[] = [];
-        if (q.correctIndices && q.correctIndices.length > 0) {
-          activeIndices = q.correctIndices.filter((i) => i >= 0 && i < opts.length);
-        }
-        if (activeIndices.length === 0) {
-          if (q.correctIndex !== undefined && q.correctIndex >= 0 && q.correctIndex < opts.length) {
-            activeIndices = [q.correctIndex];
-          } else if (q.correctAnswer) {
-            const answerParts = q.correctAnswer.split(',').map((s) => s.trim().toLowerCase());
-            const matched = opts
-              .map((opt, i) => (answerParts.includes(opt.trim().toLowerCase()) ? i : -1))
-              .filter((i) => i !== -1);
-            activeIndices = matched.length > 0 ? matched : [0, 1];
-          } else {
-            activeIndices = [0, 1];
-          }
-        }
+        const activeIndices = resolveComplexMultipleChoiceIndices({
+          options: opts,
+          correctIndices: q.correctIndices,
+          correctIndex: q.correctIndex,
+          correctAnswer: q.correctAnswer,
+        });
 
         const handleToggleOptionKey = (optIdx: number) => {
           let nextIndices: number[];

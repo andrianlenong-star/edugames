@@ -11,6 +11,10 @@ import { WaygroundRedemptionRound } from './WaygroundRedemptionRound';
 import { FormattedText } from '../common/FormattedText';
 import { sounds } from '../../utils/audio';
 import {
+  resolveMultipleChoiceCorrectIndex,
+  resolveComplexMultipleChoiceIndices,
+} from '../../utils/questionKeySync';
+import {
   Timer,
   TimerOff,
   Flame,
@@ -342,39 +346,28 @@ export const QuizPlayer: React.FC<Props> = ({
     let isCorrect = false;
 
     if (currentQuestion.type === 'multiple_choice') {
-      const optByIndex =
-        currentQuestion.correctIndex !== undefined &&
-        currentQuestion.options &&
-        currentQuestion.options[currentQuestion.correctIndex];
-      const optByAnswer =
-        currentQuestion.correctAnswer &&
-        currentQuestion.options?.find(
-          (o) => o.trim().toLowerCase() === currentQuestion.correctAnswer.trim().toLowerCase()
-        );
-
-      const expectedAnswer = optByIndex || optByAnswer || currentQuestion.correctAnswer;
-      isCorrect = ans.trim().toLowerCase() === (expectedAnswer || '').trim().toLowerCase();
+      const resolvedIdx = resolveMultipleChoiceCorrectIndex(currentQuestion);
+      const expectedAnswer =
+        (currentQuestion.options && currentQuestion.options[resolvedIdx]) ||
+        currentQuestion.correctAnswer ||
+        '';
+      isCorrect = ans.trim().toLowerCase() === expectedAnswer.trim().toLowerCase();
     } else if (currentQuestion.type === 'complex_multiple_choice') {
       const userParts = ans
         .split(',')
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean);
 
-      let targetOptions: string[] = [];
-      if (currentQuestion.correctIndices && currentQuestion.correctIndices.length > 0 && currentQuestion.options) {
-        targetOptions = currentQuestion.correctIndices
-          .map((i) => currentQuestion.options![i])
-          .filter(Boolean)
-          .map((s) => s.trim().toLowerCase());
-      } else if (currentQuestion.correctAnswer) {
-        targetOptions = currentQuestion.correctAnswer
-          .split(',')
-          .map((s) => s.trim().toLowerCase())
-          .filter(Boolean);
-      } else if (currentQuestion.correctIndex !== undefined && currentQuestion.options) {
-        const single = currentQuestion.options[currentQuestion.correctIndex];
-        if (single) targetOptions = [single.trim().toLowerCase()];
-      }
+      const resolvedIndices = resolveComplexMultipleChoiceIndices(currentQuestion);
+      const targetOptions = currentQuestion.options
+        ? resolvedIndices
+            .map((i) => currentQuestion.options![i])
+            .filter(Boolean)
+            .map((s) => s.trim().toLowerCase())
+        : (currentQuestion.correctAnswer || '')
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean);
 
       const uniqueUser = Array.from(new Set(userParts)).sort();
       const uniqueTarget = Array.from(new Set(targetOptions)).sort();

@@ -5,6 +5,7 @@ import { ArrowLeft, Swords, Trophy, RotateCcw } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { MultipleChoiceQuestion } from '../QuizPlayer/MultipleChoiceQuestion';
 import { TrueFalseQuestion } from '../QuizPlayer/TrueFalseQuestion';
+import { resolveMultipleChoiceCorrectIndex } from '../../utils/questionKeySync';
 
 interface Props {
   quizSet: QuizSet;
@@ -33,11 +34,10 @@ export const TwoPlayerDuel: React.FC<Props> = ({ quizSet, onBack }) => {
 
     let isCorrect = false;
     if (currentQ.type === 'multiple_choice') {
-      if (currentQ.correctIndex !== undefined && currentQ.options) {
-        isCorrect = ans === currentQ.options[currentQ.correctIndex];
-      } else {
-        isCorrect = ans === currentQ.correctAnswer;
-      }
+      const resolvedIdx = resolveMultipleChoiceCorrectIndex(currentQ);
+      const expectedAnswer =
+        (currentQ.options && currentQ.options[resolvedIdx]) || currentQ.correctAnswer || '';
+      isCorrect = ans.trim().toLowerCase() === expectedAnswer.trim().toLowerCase();
     } else if (currentQ.type === 'true_false') {
       const actualTrue = currentQ.isTrue ?? (currentQ.correctAnswer.toLowerCase() === 'benar');
       isCorrect = (ans === 'Benar' && actualTrue) || (ans === 'Salah' && !actualTrue);

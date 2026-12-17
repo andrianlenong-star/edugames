@@ -13,6 +13,11 @@ import { CloudSyncModal } from '../common/CloudSyncModal';
 import { FormattedText } from '../common/FormattedText';
 import { GoogleSearchPublicationModal } from '../common/GoogleSearchPublicationModal';
 import {
+  normalizeQuizQuestions,
+  resolveMultipleChoiceCorrectIndex,
+  resolveComplexMultipleChoiceIndices,
+} from '../../utils/questionKeySync';
+import {
   Globe,
   Cloud,
   LayoutDashboard,
@@ -131,6 +136,7 @@ export const AdminDashboard: React.FC<Props> = ({
       ...target,
       title: newTitle.trim(),
       isCustom: true,
+      updatedAt: new Date().toISOString(),
     };
     onSaveQuiz(updated);
   };
@@ -223,7 +229,12 @@ export const AdminDashboard: React.FC<Props> = ({
       }
     }
 
-    onSaveQuiz(editingQuiz);
+    const normalizedQuiz = normalizeQuizQuestions({
+      ...editingQuiz,
+      isCustom: true,
+      updatedAt: new Date().toISOString(),
+    });
+    onSaveQuiz(normalizedQuiz);
     setEditSuccessMsg('Semua perubahan kuis & butir soal berhasil disimpan!');
     sounds.playWin();
 
@@ -1307,15 +1318,22 @@ export const AdminDashboard: React.FC<Props> = ({
                                   const currentOpts = q.options && q.options.length >= 2 ? q.options : ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'];
 
                                   if (newType === 'complex_multiple_choice') {
-                                    const indices = q.correctIndices && q.correctIndices.length > 0 
-                                      ? q.correctIndices 
-                                      : (q.correctIndex !== undefined ? [q.correctIndex] : [0, 1]);
+                                    const indices = resolveComplexMultipleChoiceIndices({
+                                      options: currentOpts,
+                                      correctIndices: q.correctIndices,
+                                      correctIndex: q.correctIndex,
+                                      correctAnswer: q.correctAnswer,
+                                    });
                                     patch.options = currentOpts;
                                     patch.correctIndices = indices;
                                     patch.correctIndex = indices[0] ?? 0;
                                     patch.correctAnswer = indices.map((i) => currentOpts[i] || '').filter(Boolean).join(', ');
                                   } else if (newType === 'multiple_choice') {
-                                    const cIdx = q.correctIndex !== undefined && q.correctIndex < currentOpts.length ? q.correctIndex : 0;
+                                    const cIdx = resolveMultipleChoiceCorrectIndex({
+                                      options: currentOpts,
+                                      correctIndex: q.correctIndex,
+                                      correctAnswer: q.correctAnswer,
+                                    });
                                     patch.options = currentOpts;
                                     patch.correctIndex = cIdx;
                                     patch.correctAnswer = currentOpts[cIdx] || currentOpts[0] || '';
@@ -1360,16 +1378,11 @@ export const AdminDashboard: React.FC<Props> = ({
                             const opts = q.options && q.options.length > 0 ? q.options : ['Opsi A', 'Opsi B', 'Opsi C', 'Opsi D'];
                             const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
 
-                            // Determine effective correct index accurately
-                            let effectiveCorrectIdx = 0;
-                            if (q.correctIndex !== undefined && q.correctIndex >= 0 && q.correctIndex < opts.length) {
-                              effectiveCorrectIdx = q.correctIndex;
-                            } else {
-                              const foundIdx = opts.findIndex(
-                                (opt) => opt.trim().toLowerCase() === (q.correctAnswer || '').trim().toLowerCase()
-                              );
-                              if (foundIdx !== -1) effectiveCorrectIdx = foundIdx;
-                            }
+                            const effectiveCorrectIdx = resolveMultipleChoiceCorrectIndex({
+                              options: opts,
+                              correctIndex: q.correctIndex,
+                              correctAnswer: q.correctAnswer,
+                            });
 
                             const handleSetCorrectOption = (optIdx: number) => {
                               const targetOpt = opts[optIdx] || '';

@@ -10,6 +10,10 @@ import { FormattedText } from '../common/FormattedText';
 import { Language, getLanguage, getTranslations, subscribeLanguage } from '../../utils/i18n';
 import { Theme, getTheme, subscribeTheme } from '../../utils/theme';
 import {
+  resolveMultipleChoiceCorrectIndex,
+  resolveComplexMultipleChoiceIndices,
+} from '../../utils/questionKeySync';
+import {
   Search,
   BookOpen,
   Zap,
@@ -236,7 +240,7 @@ export const BankSoalExplorer: React.FC<Props> = ({
       text += `Pembahasan: ${item.explanation}\n`;
     }
 
-    navigator.clipboard.writeText(text);
+    navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedQuestionId(item.id);
     sounds.playSuccess();
     setTimeout(() => setCopiedQuestionId(null), 2000);
@@ -896,10 +900,8 @@ export const BankSoalExplorer: React.FC<Props> = ({
                           {item.options.map((opt, oIdx) => {
                             const isComplex = item.type === 'complex_multiple_choice';
                             const isCorrect = isComplex
-                              ? (item.correctIndices && item.correctIndices.length > 0
-                                  ? item.correctIndices.includes(oIdx)
-                                  : (item.correctAnswer && item.correctAnswer.split(',').map(s => s.trim().toLowerCase()).includes(opt.trim().toLowerCase())) || (item.correctIndex !== undefined && oIdx === item.correctIndex))
-                              : (oIdx === item.correctIndex || opt.trim().toLowerCase() === (item.correctAnswer || '').trim().toLowerCase());
+                              ? resolveComplexMultipleChoiceIndices(item).includes(oIdx)
+                              : resolveMultipleChoiceCorrectIndex(item) === oIdx;
                             return (
                               <div
                                 key={oIdx}

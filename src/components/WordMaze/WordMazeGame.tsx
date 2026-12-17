@@ -3,6 +3,7 @@ import { QuizSet, Question } from '../../types';
 import { sounds } from '../../utils/audio';
 import { RotateCcw, ArrowLeft, Lightbulb, Sparkles, CheckCircle2, Award, KeyRound } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { resolveMultipleChoiceCorrectIndex } from '../../utils/questionKeySync';
 
 interface Props {
   quizSet: QuizSet;
@@ -22,11 +23,8 @@ function getTargetWordForQuestion(q: Question): { word: string; displayAnswer: s
   // 2. Derive directly from the real answer key
   let raw = '';
   if (q.type === 'multiple_choice' && q.options && q.options.length > 0) {
-    if (q.correctIndex !== undefined && q.options[q.correctIndex]) {
-      raw = q.options[q.correctIndex];
-    } else {
-      raw = q.correctAnswer || q.options[0] || '';
-    }
+    const resolvedIdx = resolveMultipleChoiceCorrectIndex(q);
+    raw = q.options[resolvedIdx] || q.correctAnswer || q.options[0] || '';
   } else {
     raw = q.correctAnswer || '';
   }

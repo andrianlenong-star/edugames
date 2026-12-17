@@ -173,7 +173,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = 3000;
+const PORT = process.env.NODE_ENV === 'production' ? Number(process.env.PORT) || 3000 : 3000;
 
 app.use(express.json({ limit: '15mb' }));
 
@@ -400,6 +400,31 @@ ATURAN SANGAT PENTING (WAJIB DIPATUHI PERSIS SEPERTI BANK SOAL SEKOLAH):
       if (text) {
         const parsed = JSON.parse(text);
         if (Array.isArray(parsed.questions) && parsed.questions.length > 0) {
+          parsed.questions = parsed.questions.map((q: any) => {
+            if (Array.isArray(q.options)) {
+              const cleanedOpts = q.options.filter(
+                (opt: any) => !/^correctIndex\s*:\s*\d+$/i.test(String(opt).trim())
+              );
+              if (cleanedOpts.length > 0) q.options = cleanedOpts;
+              if (q.type === 'multiple_choice' && q.correctAnswer) {
+                const ansNorm = String(q.correctAnswer).trim().toLowerCase();
+                const currentIdxValid =
+                  typeof q.correctIndex === 'number' &&
+                  q.correctIndex >= 0 &&
+                  q.correctIndex < q.options.length;
+                const idxMatchesAns =
+                  currentIdxValid &&
+                  String(q.options[q.correctIndex]).trim().toLowerCase() === ansNorm;
+                if (!idxMatchesAns) {
+                  const foundIdx = q.options.findIndex(
+                    (o: any) => String(o).trim().toLowerCase() === ansNorm
+                  );
+                  if (foundIdx !== -1) q.correctIndex = foundIdx;
+                }
+              }
+            }
+            return q;
+          });
           console.log(`[Gemini AI] Model ${modelName} succeeded with ${parsed.questions.length} questions!`);
           return parsed;
         }
@@ -619,15 +644,21 @@ app.post('/api/quizzes/sync', (req, res) => {
     // Map by ID
     const mergedMap = new Map<string, any>();
 
+    const getTs = (q: any) => {
+      const t = q?.updatedAt ? Date.parse(q.updatedAt) : 0;
+      return Number.isNaN(t) ? 0 : t;
+    };
+
     // Add server quizzes first
     for (const q of serverQuizzes) {
       if (q && q.id) mergedMap.set(q.id, q);
     }
 
-    // Upsert client quizzes
+    // Upsert client quizzes when new or newer
     for (const q of clientQuizzes) {
       if (q && q.id) {
-        if (!mergedMap.has(q.id)) {
+        const existing = mergedMap.get(q.id);
+        if (!existing || getTs(q) >= getTs(existing)) {
           mergedMap.set(q.id, q);
         }
       }
@@ -735,11 +766,27 @@ async function startServer() {
 
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
+    const disableClientWsPlugin = {
+      name: 'disable-vite-client-ws-when-hmr-off',
+      enforce: 'post' as const,
+      transform(code: string, id: string) {
+        if (id.includes('vite/dist/client/client.mjs')) {
+          return code.replace(
+            'transport.connect(createHMRHandler(handleMessage));',
+            '/* Vite HMR WebSocket disabled in AI Studio preview */'
+          );
+        }
+      },
+    };
+
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
         hmr: false,
+        ws: false,
+        watch: process.env.DISABLE_HMR === 'true' ? null : {},
       },
+      plugins: [disableClientWsPlugin],
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -750,9 +797,23 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server Edu Zone running on http://0.0.0.0:${PORT}`);
+  });
+
+  httpServer.on('error', (err) => {
+    console.error('HTTP Server error:', err);
   });
 }
 
-startServer();
+process.on('unhandledRejection', (reason) => {
+  console.warn('[Server] Handled async rejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[Server] Caught exception:', err);
+});
+
+startServer().catch((err) => {
+  console.error('Failed to start EduZone server:', err);
+});

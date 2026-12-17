@@ -2,6 +2,10 @@ import React from 'react';
 import { Question } from '../../types';
 import { Triangle, Diamond, Circle, Square, Check, X } from 'lucide-react';
 import { FormattedText } from '../common/FormattedText';
+import {
+  resolveMultipleChoiceCorrectIndex,
+  resolveComplexMultipleChoiceIndices,
+} from '../../utils/questionKeySync';
 
 interface Props {
   question: Question;
@@ -96,24 +100,10 @@ export const MultipleChoiceQuestion: React.FC<Props> = ({
             ? selectedList.includes(opt)
             : selectedAnswer === opt;
 
-          // Correctness calculation
-          let isTargetCorrect = false;
-          if (isComplex) {
-            if (question.correctIndices && question.correctIndices.length > 0) {
-              isTargetCorrect = question.correctIndices.includes(idx);
-            } else if (question.correctAnswer) {
-              const expectedList = question.correctAnswer
-                .split(',')
-                .map((s) => s.trim().toLowerCase());
-              isTargetCorrect = expectedList.includes(opt.trim().toLowerCase());
-            } else if (question.correctIndex !== undefined) {
-              isTargetCorrect = idx === question.correctIndex;
-            }
-          } else {
-            isTargetCorrect =
-              opt.trim().toLowerCase() === (question.correctAnswer || '').trim().toLowerCase() ||
-              (question.correctIndex !== undefined && idx === question.correctIndex);
-          }
+          // Correctness calculation using single unified resolver
+          const isTargetCorrect = isComplex
+            ? resolveComplexMultipleChoiceIndices(question).includes(idx)
+            : resolveMultipleChoiceCorrectIndex(question) === idx;
 
           const isCorrect = isAnswerSubmitted && isTargetCorrect;
           const isWrong = isAnswerSubmitted && isSelected && !isTargetCorrect;

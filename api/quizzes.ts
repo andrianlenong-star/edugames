@@ -26,14 +26,32 @@ export default function handler(req: any, res: any) {
     try {
       const incoming = req.body;
       const payload = incoming?.quizzes || incoming;
+      const getTs = (q: any) => {
+        const t = q?.updatedAt ? Date.parse(q.updatedAt) : 0;
+        return Number.isNaN(t) ? 0 : t;
+      };
+
       if (Array.isArray(payload)) {
-        inMemoryQuizzes = payload;
+        const mergedMap = new Map<string, any>();
+        for (const q of inMemoryQuizzes) {
+          if (q && q.id) mergedMap.set(q.id, q);
+        }
+        for (const q of payload) {
+          if (q && q.id) {
+            const existing = mergedMap.get(q.id);
+            if (!existing || getTs(q) >= getTs(existing)) {
+              mergedMap.set(q.id, q);
+            }
+          }
+        }
+        inMemoryQuizzes = Array.from(mergedMap.values());
       } else if (incoming && typeof incoming === 'object' && incoming.id) {
         const existingIdx = inMemoryQuizzes.findIndex((q: any) => q.id === incoming.id);
+        const withTs = { ...incoming, updatedAt: incoming.updatedAt || new Date().toISOString() };
         if (existingIdx !== -1) {
-          inMemoryQuizzes[existingIdx] = incoming;
+          inMemoryQuizzes[existingIdx] = withTs;
         } else {
-          inMemoryQuizzes.unshift(incoming);
+          inMemoryQuizzes.unshift(withTs);
         }
       }
       return res.status(200).json({ success: true, data: inMemoryQuizzes, count: inMemoryQuizzes.length });

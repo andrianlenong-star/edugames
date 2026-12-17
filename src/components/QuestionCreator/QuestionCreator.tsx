@@ -34,6 +34,12 @@ import { QuestionImageUploader } from '../common/QuestionImageUploader';
 import { QuestionTextInput } from '../common/QuestionTextInput';
 import { FormattedText } from '../common/FormattedText';
 import { BANK_SOAL_TOPIC_PRESETS, generateCurriculumBankQuestions } from '../../utils/curriculumBank';
+import {
+  normalizeQuestionKeys,
+  normalizeQuizQuestions,
+  resolveMultipleChoiceCorrectIndex,
+  resolveComplexMultipleChoiceIndices,
+} from '../../utils/questionKeySync';
 
 export const GRADE_CLASSES_MAP: Record<Jenjang, { id: string; name: string; fase?: string }[]> = {
   SD: [
@@ -305,15 +311,41 @@ export const QuestionCreator: React.FC<Props> = ({ onSaveQuiz, onCancel }) => {
           ? q.type
           : 'multiple_choice';
 
+        const rawOptions: string[] | undefined = q.options
+          ? q.options.filter((opt: string) => !/^correctIndex\s*:\s*\d+$/i.test(String(opt).trim()))
+          : ['multiple_choice', 'complex_multiple_choice'].includes(type)
+          ? ['Opsi A', 'Opsi B', 'Opsi C', 'Opsi D']
+          : undefined;
+
+        let resolvedCorrectIndex = q.correctIndex;
+        let resolvedCorrectIndices = q.correctIndices;
+        let resolvedIsTrue = q.isTrue;
         let correctAns = q.correctAnswer || '';
-        if (type === 'multiple_choice' && q.options && q.correctIndex !== undefined) {
-          correctAns = q.options[q.correctIndex] || correctAns;
-        } else if (type === 'complex_multiple_choice') {
-          if (q.options && q.correctIndices && q.correctIndices.length > 0) {
-            correctAns = q.correctIndices.map((idx: number) => q.options[idx] || '').filter(Boolean).join(', ');
-          }
+
+        if (type === 'multiple_choice' && rawOptions && rawOptions.length > 0) {
+          resolvedCorrectIndex = resolveMultipleChoiceCorrectIndex({
+            options: rawOptions,
+            correctIndex: q.correctIndex,
+            correctAnswer: q.correctAnswer,
+          });
+          correctAns = rawOptions[resolvedCorrectIndex] || correctAns;
+        } else if (type === 'complex_multiple_choice' && rawOptions && rawOptions.length > 0) {
+          resolvedCorrectIndices = resolveComplexMultipleChoiceIndices({
+            options: rawOptions,
+            correctIndices: q.correctIndices,
+            correctIndex: q.correctIndex,
+            correctAnswer: q.correctAnswer,
+          });
+          resolvedCorrectIndex = resolvedCorrectIndices[0] ?? 0;
+          correctAns = resolvedCorrectIndices.map((idx: number) => rawOptions[idx] || '').filter(Boolean).join(', ') || correctAns;
         } else if (type === 'true_false') {
-          correctAns = q.isTrue ? 'Benar' : 'Salah';
+          if (typeof q.isTrue === 'boolean') {
+            resolvedIsTrue = q.isTrue;
+          } else {
+            const ansLow = (q.correctAnswer || '').trim().toLowerCase();
+            resolvedIsTrue = ansLow !== 'salah' && ansLow !== 'false';
+          }
+          correctAns = resolvedIsTrue ? 'Benar' : 'Salah';
         }
 
         const pairs: MatchingPair[] = (q.matchingPairs || []).map((p: any, pIdx: number) => ({
@@ -322,14 +354,14 @@ export const QuestionCreator: React.FC<Props> = ({ onSaveQuiz, onCancel }) => {
           right: p.right || '',
         }));
 
-        return {
+        return normalizeQuestionKeys({
           id: `ai-q-${Date.now()}-${i}`,
           type,
           question: q.question,
-          options: q.options || (['multiple_choice', 'complex_multiple_choice'].includes(type) ? ['Opsi A', 'Opsi B', 'Opsi C', 'Opsi D'] : undefined),
-          correctIndex: q.correctIndex !== undefined ? q.correctIndex : 0,
-          correctIndices: q.correctIndices,
-          isTrue: q.isTrue !== undefined ? q.isTrue : true,
+          options: rawOptions,
+          correctIndex: resolvedCorrectIndex !== undefined ? resolvedCorrectIndex : 0,
+          correctIndices: resolvedCorrectIndices,
+          isTrue: resolvedIsTrue !== undefined ? resolvedIsTrue : true,
           acceptableAnswers: q.acceptableAnswers || [correctAns],
           matchingPairs: pairs.length > 0 ? pairs : undefined,
           correctAnswer: correctAns,
@@ -340,7 +372,7 @@ export const QuestionCreator: React.FC<Props> = ({ onSaveQuiz, onCancel }) => {
           grade: aiGrade,
           targetClass: aiTargetClass,
           difficulty: aiDifficulty,
-        };
+        });
       });
 
       setQuestions(parsedQuestions);
@@ -479,7 +511,8 @@ export const QuestionCreator: React.FC<Props> = ({ onSaveQuiz, onCancel }) => {
 
     const finalTitle = title.trim() || `Paket Soal: ${category} (${targetClass || grade})`;
     sounds.playWin();
-    const newQuiz: QuizSet = {
+    const nowIso = new Date().toISOString();
+    const newQuiz: QuizSet = normalizeQuizQuestions({
       id: `custom-quiz-${Date.now()}`,
       title: finalTitle,
       description: description.trim() || `Paket soal ${category} jenjang ${targetClass || grade}`,
@@ -493,7 +526,8 @@ export const QuestionCreator: React.FC<Props> = ({ onSaveQuiz, onCancel }) => {
       playCount: 1,
       isCustom: true,
       createdAt: new Date().toLocaleDateString('id-ID'),
-    };
+      updatedAt: nowIso,
+    });
 
     onSaveQuiz(newQuiz);
   };
@@ -1769,15 +1803,11 @@ export const QuestionCreator: React.FC<Props> = ({ onSaveQuiz, onCancel }) => {
                             const opts = q.options && q.options.length > 0 ? q.options : ['Opsi A', 'Opsi B', 'Opsi C', 'Opsi D'];
                             const letters = ['A', 'B', 'C', 'D', 'E'];
 
-                            let effectiveCorrectIdx = 0;
-                            if (q.correctIndex !== undefined && q.correctIndex >= 0 && q.correctIndex < opts.length) {
-                              effectiveCorrectIdx = q.correctIndex;
-                            } else {
-                              const foundIdx = opts.findIndex(
-                                (opt) => opt.trim().toLowerCase() === (q.correctAnswer || '').trim().toLowerCase()
-                              );
-                              if (foundIdx !== -1) effectiveCorrectIdx = foundIdx;
-                            }
+                            const effectiveCorrectIdx = resolveMultipleChoiceCorrectIndex({
+                              options: opts,
+                              correctIndex: q.correctIndex,
+                              correctAnswer: q.correctAnswer,
+                            });
 
                             const handleSetCorrect = (targetIdx: number) => {
                               const chosen = opts[targetIdx] || '';

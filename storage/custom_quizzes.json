@@ -355,7 +355,7 @@
           "Langkah-langkah",
           "Penutup"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Alat dan bahan"
@@ -379,7 +379,7 @@
           "jemurkan",
           "jemurkanlah"
         ],
-        "correctIndex": 0,
+        "correctIndex": 2,
         "isTrue": true,
         "acceptableAnswers": [
           "jemurkan"
@@ -673,7 +673,7 @@
           "Berita",
           "Kaguman"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Perintah"
@@ -2642,7 +2642,7 @@
           "Langkah-langkah",
           "Penutup"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Alat dan bahan"
@@ -2737,7 +2737,7 @@
           "jemurkan",
           "jemurkanlah"
         ],
-        "correctIndex": 0,
+        "correctIndex": 2,
         "isTrue": true,
         "acceptableAnswers": [
           "jemurkan"
@@ -2893,7 +2893,7 @@
           "menyapu",
           "memengsapu"
         ],
-        "correctIndex": 0,
+        "correctIndex": 2,
         "isTrue": true,
         "acceptableAnswers": [
           "menyapu"
@@ -3021,7 +3021,7 @@
           "ambilkan",
           "bawakan"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "bersihkan"
@@ -3143,7 +3143,7 @@
           "Sekian dulu surat dariku, sampai jumpa di liburan berikutnya.",
           "Hormat saya, Kepala Sekolah Dasar Nusantara."
         ],
-        "correctIndex": 0,
+        "correctIndex": 2,
         "isTrue": true,
         "acceptableAnswers": [
           "Sekian dulu surat dariku, sampai jumpa di liburan berikutnya."
@@ -3240,7 +3240,7 @@
           "m",
           "t"
         ],
-        "correctIndex": 0,
+        "correctIndex": 2,
         "isTrue": true,
         "acceptableAnswers": [
           "m"
@@ -3335,7 +3335,7 @@
           "Menggunakan sapaan akrab seperti 'Hai' atau 'Salam rindu'.",
           "Memakai salam pembuka 'Dengan hormat'."
         ],
-        "correctIndex": 0,
+        "correctIndex": 2,
         "isTrue": true,
         "acceptableAnswers": [
           "Menggunakan sapaan akrab seperti 'Hai' atau 'Salam rindu'."
@@ -3609,7 +3609,7 @@
           "Alamat rumah pengirim surat",
           "Nomor telepon instansi tujuan"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Nama jabatan atau nama orang yang dituju tanpa gelar akademik di depan"
@@ -4683,7 +4683,7 @@
           "Hai Danu, apa kabarmu di Surabaya? Semoga sehat selalu, ya!",
           "Menindaklanjuti pemberitahuan kami sebelumnya via telepon,"
         ],
-        "correctIndex": 0,
+        "correctIndex": 2,
         "isTrue": true,
         "acceptableAnswers": [
           "Hai Danu, apa kabarmu di Surabaya? Semoga sehat selalu, ya!"
@@ -4784,7 +4784,7 @@
           "Menuju ke suatu tempat atau arah tertentu",
           "Menganggap subjek sebagai suatu benda"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Melakukan tindakan untuk orang lain"
@@ -4829,7 +4829,7 @@
           "Berisi kalimat saran atau hasil akhir setelah langkah selesai",
           "Berisi alamat penerima surat dan tanggal penulisan"
         ],
-        "correctIndex": 0,
+        "correctIndex": 2,
         "isTrue": true,
         "acceptableAnswers": [
           "Berisi kalimat saran atau hasil akhir setelah langkah selesai"
@@ -4926,7 +4926,7 @@
           "Menyatakan sifat yang melekat pada benda",
           "Menyatakan tempat terjadinya suatu peristiwa"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Menyatakan makna melakukan sesuatu untuk orang lain"
@@ -5021,7 +5021,7 @@
           "Tujuan -> Judul -> Penutup -> Alat dan Bahan -> Langkah-langkah",
           "Alat dan Bahan -> Judul -> Langkah-langkah -> Tujuan -> Penutup"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Judul -> Tujuan -> Alat dan Bahan -> Langkah-langkah -> Penutup"
@@ -6397,7 +6397,7 @@
           "Penutup surat",
           "Nama pengirim"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Tanggal dan tempat surat dibuat"
@@ -6517,7 +6517,7 @@
           "Mengapa kita harus membuat hiasan dinding dari kertas?",
           "Wah, hebat sekali hasil karya kerajinan tanganmu!"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Guntinglah kertas lipat sesuai pola yang telah digambar."
@@ -6602,7 +6602,7 @@
           "Mereka berjalan-kan kaki ke sekolah.",
           "Adik menangis-kan mainannya yang rusak."
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Tolong ambilkan buku cerita itu di atas meja!"
@@ -6688,7 +6688,7 @@
           "Daftar alat dan bahan yang harus dibeli",
           "Penutup dan ucapan terima kasih kepada pembaca"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Tujuan atau pengantar tentang karya yang akan dibuat"
@@ -6784,7 +6784,7 @@
           "me-",
           "ber-"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "-kan"
@@ -7859,7 +7859,7 @@
           "Atulis",
           "Ulis"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Tulis"
@@ -7919,7 +7919,7 @@
           "Untuk memenuhi syarat penulisan karya sastra",
           "Supaya pembaca hanya membaca bagian akhirnya saja"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Memudahkan pembaca mencapai tujuan tanpa mengalami kesalahan"
@@ -7943,7 +7943,7 @@
           "Menyapu",
           "Mensapu"
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Menyapu"
@@ -8076,7 +8076,7 @@
           "Masuk-kan saja nanti ya.",
           "Dia memasukkan buku ke tas."
         ],
-        "correctIndex": 0,
+        "correctIndex": 1,
         "isTrue": true,
         "acceptableAnswers": [
           "Masukkan adonan ke dalam cetakan kue."

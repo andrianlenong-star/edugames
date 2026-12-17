@@ -38,6 +38,7 @@ import {
 } from './firebase';
 import { Language, getLanguage, toggleLanguage, subscribeLanguage } from './utils/i18n';
 import { Theme, getTheme, toggleTheme, subscribeTheme } from './utils/theme';
+import { normalizeQuizQuestions } from './utils/questionKeySync';
 
 const OBSOLETE_DUMMY_IDS = new Set([
   'sains-tata-surya',
@@ -47,15 +48,30 @@ const OBSOLETE_DUMMY_IDS = new Set([
   'bahasa-inggris-dasar',
 ]);
 
+function getQuizUpdatedTimestamp(q: QuizSet): number {
+  if (q.updatedAt) {
+    const parsed = Date.parse(q.updatedAt);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return 0;
+}
+
 function deduplicateQuizzes(...lists: (QuizSet[] | undefined | null)[]): QuizSet[] {
   const map = new Map<string, QuizSet>();
   for (const list of lists) {
     if (Array.isArray(list)) {
-      for (const q of list) {
-        if (q && q.id && !OBSOLETE_DUMMY_IDS.has(q.id)) {
-          // Earlier lists (custom/edited quizzes) take absolute priority over later lists (defaults)
-          if (!map.has(q.id)) {
+      for (const rawQ of list) {
+        if (rawQ && rawQ.id && !OBSOLETE_DUMMY_IDS.has(rawQ.id)) {
+          const q = normalizeQuizQuestions(rawQ);
+          const existing = map.get(q.id);
+          if (!existing) {
             map.set(q.id, q);
+          } else {
+            const incomingTs = getQuizUpdatedTimestamp(q);
+            const existingTs = getQuizUpdatedTimestamp(existing);
+            if (incomingTs > existingTs) {
+              map.set(q.id, q);
+            }
           }
         }
       }
@@ -262,15 +278,17 @@ export default function App() {
           setActiveGame({ quiz: existing, mode: modeParam });
         }
       } else {
-        fetchServerQuizzes().then((serverQuizzes) => {
-          const found = serverQuizzes.find((q) => q.id === quizIdParam);
-          if (found) {
-            setStudentSharedQuiz(found);
-            if (modeParam) {
-              setActiveGame({ quiz: found, mode: modeParam });
+        fetchServerQuizzes()
+          .then((serverQuizzes) => {
+            const found = serverQuizzes.find((q) => q.id === quizIdParam);
+            if (found) {
+              setStudentSharedQuiz(found);
+              if (modeParam) {
+                setActiveGame({ quiz: found, mode: modeParam });
+              }
             }
-          }
-        });
+          })
+          .catch(() => {});
       }
     }
 
@@ -287,7 +305,7 @@ export default function App() {
 
       if (serverQuizzes && serverQuizzes.length > 0) {
         setQuizSets((prev) => {
-          const merged = deduplicateQuizzes(serverQuizzes, prev, USER_CREATED_QUIZZES, DEFAULT_QUIZ_SETS);
+          const merged = deduplicateQuizzes(prev, serverQuizzes, USER_CREATED_QUIZZES, DEFAULT_QUIZ_SETS);
           const filtered = merged.filter((q) => !currentDeleted.has(q.id));
           const customOnly = filtered.filter((q) => q.isCustom);
           localStorage.setItem('wayground_custom_quizzes', JSON.stringify(customOnly));
@@ -352,7 +370,7 @@ export default function App() {
 
       if (firestoreQuizzes && firestoreQuizzes.length > 0) {
         setQuizSets((prev) => {
-          const merged = deduplicateQuizzes(firestoreQuizzes, prev, USER_CREATED_QUIZZES, DEFAULT_QUIZ_SETS);
+          const merged = deduplicateQuizzes(prev, firestoreQuizzes, USER_CREATED_QUIZZES, DEFAULT_QUIZ_SETS);
           const filtered = merged.filter((q) => !currentDeleted.has(q.id));
           const customOnly = filtered.filter((q) => q.isCustom);
           localStorage.setItem('wayground_custom_quizzes', JSON.stringify(customOnly));
@@ -376,23 +394,27 @@ export default function App() {
   };
 
   const handleSaveQuiz = (newQuiz: QuizSet) => {
-    newQuiz.isCustom = true;
+    const normalizedQuiz = normalizeQuizQuestions({
+      ...newQuiz,
+      isCustom: true,
+      updatedAt: new Date().toISOString(),
+    });
 
     // Un-delete if this quiz ID was previously deleted
     setDeletedQuizIds((prev) => {
-      const updatedDeleted = prev.filter((dId) => dId !== newQuiz.id);
+      const updatedDeleted = prev.filter((dId) => dId !== normalizedQuiz.id);
       localStorage.setItem('wayground_deleted_quiz_ids', JSON.stringify(updatedDeleted));
       return updatedDeleted;
     });
 
     setQuizSets((prev) => {
-      const existingIdx = prev.findIndex((q) => q.id === newQuiz.id);
+      const existingIdx = prev.findIndex((q) => q.id === normalizedQuiz.id);
       let updated: QuizSet[];
       if (existingIdx >= 0) {
         updated = [...prev];
-        updated[existingIdx] = newQuiz;
+        updated[existingIdx] = normalizedQuiz;
       } else {
-        updated = [newQuiz, ...prev];
+        updated = [normalizedQuiz, ...prev];
       }
       const customOnly = updated.filter((q) => q.isCustom);
       localStorage.setItem('wayground_custom_quizzes', JSON.stringify(customOnly));
@@ -400,8 +422,8 @@ export default function App() {
     });
 
     // Persist to server backend & Firebase Firestore real-time cloud
-    saveQuizToServer(newQuiz);
-    saveQuizToFirestore(newQuiz);
+    saveQuizToServer(normalizedQuiz);
+    saveQuizToFirestore(normalizedQuiz);
 
     if (activeTab === 'creator') {
       setActiveTab('bank-soal');
@@ -410,36 +432,47 @@ export default function App() {
   };
 
   const handleImportQuiz = (quiz: QuizSet) => {
-    quiz.isCustom = true;
+    const normalizedQuiz = normalizeQuizQuestions({
+      ...quiz,
+      isCustom: true,
+      updatedAt: quiz.updatedAt || new Date().toISOString(),
+    });
 
     // Un-delete if previously marked as deleted
     setDeletedQuizIds((prev) => {
-      const updatedDeleted = prev.filter((dId) => dId !== quiz.id);
+      const updatedDeleted = prev.filter((dId) => dId !== normalizedQuiz.id);
       localStorage.setItem('wayground_deleted_quiz_ids', JSON.stringify(updatedDeleted));
       return updatedDeleted;
     });
 
     setQuizSets((prev) => {
-      const existingIdx = prev.findIndex((q) => q.id === quiz.id);
+      const existingIdx = prev.findIndex((q) => q.id === normalizedQuiz.id);
       let updated: QuizSet[];
       if (existingIdx >= 0) {
         updated = [...prev];
-        updated[existingIdx] = quiz;
+        updated[existingIdx] = normalizedQuiz;
       } else {
-        updated = [quiz, ...prev];
+        updated = [normalizedQuiz, ...prev];
       }
       const customOnly = updated.filter((q) => q.isCustom);
       localStorage.setItem('wayground_custom_quizzes', JSON.stringify(customOnly));
       return updated;
     });
 
-    saveQuizToServer(quiz);
-    saveQuizToFirestore(quiz);
+    saveQuizToServer(normalizedQuiz);
+    saveQuizToFirestore(normalizedQuiz);
   };
 
   const handleImportMultiple = (quizzes: QuizSet[]) => {
-    const tagged = quizzes.map((q) => ({ ...q, isCustom: true }));
-    const importedIds = new Set(quizzes.map((q) => q.id));
+    const nowIso = new Date().toISOString();
+    const tagged = quizzes.map((q) =>
+      normalizeQuizQuestions({
+        ...q,
+        isCustom: true,
+        updatedAt: q.updatedAt || nowIso,
+      })
+    );
+    const importedIds = new Set(tagged.map((q) => q.id));
 
     // Un-delete any of the imported quizzes
     setDeletedQuizIds((prev) => {
@@ -456,7 +489,7 @@ export default function App() {
       return updated;
     });
 
-    quizzes.forEach((q) => saveQuizToFirestore(q));
+    tagged.forEach((q) => saveQuizToFirestore(q));
   };
 
   const handleDeleteQuiz = (id: string) => {

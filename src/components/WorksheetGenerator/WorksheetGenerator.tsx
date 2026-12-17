@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
 import { QuizSet } from '../../types';
 import {
+  resolveMultipleChoiceCorrectIndex,
+  resolveComplexMultipleChoiceIndices,
+} from '../../utils/questionKeySync';
+import {
   ArrowLeft,
   Printer,
   Download,
@@ -328,10 +332,8 @@ export const WorksheetGenerator: React.FC<Props> = ({ quizSet, onBack }) => {
                         const isCorrect =
                           showAnswerKey &&
                           (isComplex
-                            ? (q.correctIndices && q.correctIndices.length > 0
-                                ? q.correctIndices.includes(oIdx)
-                                : (q.correctAnswer && q.correctAnswer.split(',').map((s) => s.trim().toLowerCase()).includes(opt.trim().toLowerCase())) || (q.correctIndex !== undefined && oIdx === q.correctIndex))
-                            : opt.trim().toLowerCase() === (q.correctAnswer || '').trim().toLowerCase() || (q.correctIndex !== undefined && oIdx === q.correctIndex));
+                            ? resolveComplexMultipleChoiceIndices(q).includes(oIdx)
+                            : resolveMultipleChoiceCorrectIndex(q) === oIdx);
 
                         return (
                           <div

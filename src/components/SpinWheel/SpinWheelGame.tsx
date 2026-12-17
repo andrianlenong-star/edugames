@@ -6,6 +6,7 @@ import { MultipleChoiceQuestion } from '../QuizPlayer/MultipleChoiceQuestion';
 import { TrueFalseQuestion } from '../QuizPlayer/TrueFalseQuestion';
 import { FillBlankQuestion } from '../QuizPlayer/FillBlankQuestion';
 import { MatchingQuestion } from '../QuizPlayer/MatchingQuestion';
+import { resolveMultipleChoiceCorrectIndex } from '../../utils/questionKeySync';
 
 interface Props {
   quizSet: QuizSet;
@@ -155,11 +156,12 @@ export const SpinWheelGame: React.FC<Props> = ({ quizSet, onBack, onEarnReward }
 
     let isCorrect = false;
     if (selectedQuestion.type === 'multiple_choice') {
-      if (selectedQuestion.correctIndex !== undefined && selectedQuestion.options) {
-        isCorrect = ans === selectedQuestion.options[selectedQuestion.correctIndex];
-      } else {
-        isCorrect = ans === selectedQuestion.correctAnswer;
-      }
+      const resolvedIdx = resolveMultipleChoiceCorrectIndex(selectedQuestion);
+      const expectedAnswer =
+        (selectedQuestion.options && selectedQuestion.options[resolvedIdx]) ||
+        selectedQuestion.correctAnswer ||
+        '';
+      isCorrect = ans.trim().toLowerCase() === expectedAnswer.trim().toLowerCase();
     } else if (selectedQuestion.type === 'true_false') {
       const actualTrue = selectedQuestion.isTrue ?? (selectedQuestion.correctAnswer.toLowerCase() === 'benar');
       isCorrect = (ans === 'Benar' && actualTrue) || (ans === 'Salah' && !actualTrue);

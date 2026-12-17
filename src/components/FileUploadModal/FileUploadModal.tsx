@@ -32,6 +32,10 @@ import { QuestionImageUploader } from '../common/QuestionImageUploader';
 import { QuestionTextInput } from '../common/QuestionTextInput';
 import { FormattedText } from '../common/FormattedText';
 import { sounds } from '../../utils/audio';
+import {
+  normalizeQuizQuestions,
+  resolveMultipleChoiceCorrectIndex,
+} from '../../utils/questionKeySync';
 
 interface FileUploadModalProps {
   isOpen: boolean;
@@ -153,7 +157,7 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
     }
 
     const finalTitle = customTitle.trim() || `Paket Soal: ${customCategory}`;
-    const newQuiz: QuizSet = {
+    const newQuiz: QuizSet = normalizeQuizQuestions({
       id: `quiz-upload-${Date.now()}`,
       title: finalTitle,
       description:
@@ -170,7 +174,8 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
       playCount: 1,
       isCustom: true,
       createdAt: new Date().toLocaleDateString('id-ID'),
-    };
+      updatedAt: new Date().toISOString(),
+    });
 
     sounds.playWin();
     onSaveQuiz(newQuiz);
@@ -684,14 +689,22 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                       value={q.type}
                                       onChange={(e) => {
                                         const newType = e.target.value as any;
+                                        const opts = q.options && q.options.length >= 2 ? q.options : ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'];
+                                        const resolvedIdx = resolveMultipleChoiceCorrectIndex({
+                                          options: opts,
+                                          correctIndex: q.correctIndex,
+                                          correctAnswer: q.correctAnswer,
+                                        });
                                         handleUpdateQuestion(originalIdx, {
                                           type: newType,
+                                          correctIndex: newType === 'multiple_choice' ? resolvedIdx : 0,
                                           correctAnswer:
                                             newType === 'true_false'
                                               ? 'Benar'
                                               : newType === 'multiple_choice'
-                                              ? q.options?.[0] || 'A'
+                                              ? opts[resolvedIdx] || opts[0] || 'Pilihan A'
                                               : 'Jawaban Tepat',
+                                          isTrue: newType === 'true_false' ? true : q.isTrue,
                                         });
                                       }}
                                       className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs font-bold focus:border-indigo-500 focus:outline-none"
@@ -742,7 +755,12 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                     </label>
                                     {['A', 'B', 'C', 'D'].map((letter, optIdx) => {
                                       const currentOpts = q.options && q.options.length >= 4 ? q.options : ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'];
-                                      const isCorrect = q.correctIndex === optIdx || q.correctAnswer === currentOpts[optIdx];
+                                      const effectiveIdx = resolveMultipleChoiceCorrectIndex({
+                                        options: currentOpts,
+                                        correctIndex: q.correctIndex,
+                                        correctAnswer: q.correctAnswer,
+                                      });
+                                      const isCorrect = effectiveIdx === optIdx;
 
                                       return (
                                         <div
@@ -780,7 +798,8 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                               updated[optIdx] = e.target.value;
                                               handleUpdateQuestion(originalIdx, {
                                                 options: updated,
-                                                correctAnswer: isCorrect ? e.target.value : q.correctAnswer,
+                                                correctIndex: effectiveIdx,
+                                                correctAnswer: isCorrect ? e.target.value : currentOpts[effectiveIdx] || q.correctAnswer,
                                               });
                                             }}
                                             placeholder={`Teks pilihan ${letter}...`}

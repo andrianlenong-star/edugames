@@ -85,8 +85,8 @@ export const QuizResult: React.FC<Props> = ({
     if (navigator.share) {
       navigator.share({ title: 'Skor EduZone Gamification Mode', text }).catch(() => {});
     } else {
-      navigator.clipboard.writeText(text);
-      alert('Teks hasil kuis berhasil disalin!');
+      navigator.clipboard?.writeText(text).catch(() => {});
+      sounds.playSuccess();
     }
   };
 

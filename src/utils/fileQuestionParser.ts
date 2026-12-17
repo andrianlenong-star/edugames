@@ -572,16 +572,31 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
         }
         options = opts.slice(0, 4);
 
-        const keyUpper = rawKey.toUpperCase().trim();
-        if (['A', '0'].includes(keyUpper)) correctIndex = 0;
-        else if (['B', '1'].includes(keyUpper)) correctIndex = 1;
-        else if (['C', '2'].includes(keyUpper)) correctIndex = 2;
-        else if (['D', '3'].includes(keyUpper)) correctIndex = 3;
-        else {
-          const foundIdx = options.findIndex(
-            (o) => o.toLowerCase().trim() === rawKey.toLowerCase().trim()
+        const keyTrimmed = rawKey.trim();
+        const keyTokenMatch = keyTrimmed.match(/^(?:opsi|pilihan|jawaban|kunci)?\s*[\(\[]?\s*([A-E])\s*[\)\.\]]?$/i);
+        const keyNumMatch = keyTrimmed.match(/^([0-4])$/);
+
+        if (keyTokenMatch) {
+          const idx = keyTokenMatch[1].toUpperCase().charCodeAt(0) - 65;
+          correctIndex = idx < options.length ? idx : 0;
+        } else if (keyNumMatch) {
+          const idx = Number(keyNumMatch[1]);
+          correctIndex = idx < options.length ? idx : 0;
+        } else {
+          const exactIdx = options.findIndex(
+            (o) => o.toLowerCase().trim() === keyTrimmed.toLowerCase()
           );
-          correctIndex = foundIdx >= 0 ? foundIdx : 0;
+          if (exactIdx >= 0) {
+            correctIndex = exactIdx;
+          } else {
+            const leadingLetterMatch = keyTrimmed.match(/^([A-E])[\.\)]\s+/i);
+            if (leadingLetterMatch) {
+              const idx = leadingLetterMatch[1].toUpperCase().charCodeAt(0) - 65;
+              correctIndex = idx < options.length ? idx : 0;
+            } else {
+              correctIndex = 0;
+            }
+          }
         }
         correctAnswer = options[correctIndex] || options[0];
       } else if (type === 'true_false') {
@@ -698,17 +713,27 @@ export function parseQuestionsFromRawText(
 
   if (bottomKeyHeaderMatch) {
     const bottomKeySection = bottomKeyHeaderMatch[1];
-    const keyPairRegex = /(?:(?:No\.?|Nomor)?\s*(\d{1,3})[\.\:\)]\s*([^\n,;]+))/gi;
-    let km: RegExpExecArray | null;
-    while ((km = keyPairRegex.exec(bottomKeySection)) !== null) {
-      const qNum = parseInt(km[1], 10);
-      const qKeyVal = km[2].trim();
-      if (!isNaN(qNum) && qKeyVal) {
-        bottomKeyMap.set(qNum, qKeyVal);
+    const looksLikeInlineQuestions =
+      /\n\s*[A-D][\.\)]\s+/i.test(bottomKeySection) ||
+      /\n\s*(?:Kunci|Jawaban|Pembahasan)[\s\:]/i.test(bottomKeySection);
+
+    if (!looksLikeInlineQuestions) {
+      const keyPairRegex = /(?:(?:No\.?|Nomor)?\s*(\d{1,3})[\.\:\)]\s*([^\n,;]+))/gi;
+      const parsedPairs: { num: number; val: string }[] = [];
+      let km: RegExpExecArray | null;
+      while ((km = keyPairRegex.exec(bottomKeySection)) !== null) {
+        const qNum = parseInt(km[1], 10);
+        const qKeyVal = km[2].trim();
+        if (!isNaN(qNum) && qKeyVal) {
+          parsedPairs.push({ num: qNum, val: qKeyVal });
+        }
+      }
+      if (parsedPairs.length > 0) {
+        parsedPairs.forEach((p) => bottomKeyMap.set(p.num, p.val));
+        // Remove the bottom key section from main text so it doesn't get treated as questions
+        text = text.slice(0, bottomKeyHeaderMatch.index);
       }
     }
-    // Remove the bottom key section from main text so it doesn't get treated as questions
-    text = text.slice(0, bottomKeyHeaderMatch.index);
   }
 
   // 3. Ensure section headers have clear preceding newlines
@@ -925,7 +950,7 @@ export function parseQuestionsFromRawText(
     for (const line of blockLines) {
       // 1. Answer Key Line (e.g. "Kunci: A", "Jawaban: B", "Kunci Jawaban: Benar", "Jwb: A")
       const keyMatch = line.match(
-        /^(?:Kunci|Jawaban|Kunci\s*Jawaban|Answer|Key|Jwb|Jawab(?:an)?\s*Benar)[\s\:\-]+(.+)$/i
+        /^(?:Kunci\s*Jawaban|Jawab(?:an)?\s*Benar|Kunci|Jawaban|Answer|Key|Jwb)[\s\:\-]+(.+)$/i
       );
       if (keyMatch) {
         detectedKey = keyMatch[1].trim();
@@ -1136,18 +1161,34 @@ export function parseQuestionsFromRawText(
       if (markedIdx >= 0) {
         correctIndex = markedIdx;
       } else {
-        // Match key letter
-        const cleanLetter = detectedKey.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 1);
-        if (cleanLetter === 'A' || cleanLetter === '0') correctIndex = 0;
-        else if (cleanLetter === 'B' || cleanLetter === '1') correctIndex = 1;
-        else if (cleanLetter === 'C' || cleanLetter === '2') correctIndex = 2;
-        else if (cleanLetter === 'D' || cleanLetter === '3') correctIndex = 3;
-        else {
+        // Match explicit letter token (e.g. "B", "B.", "(B)", "Opsi B", "Jawaban B") — NOT arbitrary answer text starting with B/C/D!
+        const trimmedKey = detectedKey.trim();
+        const letterTokenMatch = trimmedKey.match(/^(?:opsi|pilihan|jawaban|kunci)?\s*[\(\[]?\s*([A-E])\s*[\)\.\]]?$/i);
+        const numTokenMatch = trimmedKey.match(/^([0-4])$/);
+
+        if (letterTokenMatch) {
+          const idx = letterTokenMatch[1].toUpperCase().charCodeAt(0) - 65;
+          correctIndex = idx < options.length ? idx : 0;
+        } else if (numTokenMatch) {
+          const idx = Number(numTokenMatch[1]);
+          correctIndex = idx < options.length ? idx : 0;
+        } else {
           // Check if key matches option text
           const found = options.findIndex(
-            (o) => o.toLowerCase().trim() === detectedKey.toLowerCase().trim()
+            (o) => o.toLowerCase().trim() === trimmedKey.toLowerCase()
           );
-          correctIndex = found >= 0 ? found : 0;
+          if (found >= 0) {
+            correctIndex = found;
+          } else {
+            // Check leading option prefix like "B. Jawaban benar"
+            const leadingMatch = trimmedKey.match(/^([A-E])[\.\)]\s+/i);
+            if (leadingMatch) {
+              const idx = leadingMatch[1].toUpperCase().charCodeAt(0) - 65;
+              correctIndex = idx < options.length ? idx : 0;
+            } else {
+              correctIndex = 0;
+            }
+          }
         }
       }
       correctAnswer = options[correctIndex] || options[0];

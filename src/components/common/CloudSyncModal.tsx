@@ -74,11 +74,19 @@ export const CloudSyncModal: React.FC<Props> = ({
     const origin = window.location.origin;
     const url = `${origin}/?sync=${token}`;
 
-    navigator.clipboard.writeText(url).then(() => {
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 3000);
-      sounds.playSuccess();
-    });
+    navigator.clipboard
+      .writeText(url)
+      .then(() => {
+        setCopiedLink(true);
+        setTimeout(() => setCopiedLink(false), 3000);
+        sounds.playSuccess();
+      })
+      .catch(() => {
+        setStatusMessage({
+          type: 'error',
+          text: 'Browser membatasi akses salin otomatis. Silakan salin tautan sinkronisasi secara manual.',
+        });
+      });
   };
 
   const handleExportJson = () => {

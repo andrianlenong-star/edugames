@@ -49,28 +49,28 @@ export const GoogleSearchPublicationModal: React.FC<Props> = ({ isOpen, onClose 
   const metaTagSnippet = `<meta name="google-site-verification" content="${customVerificationCode.trim() || 'google14164c3f3705f7ed'}" />`;
 
   const handleCopyUrl = () => {
-    navigator.clipboard.writeText(currentOrigin);
+    navigator.clipboard?.writeText(currentOrigin).catch(() => {});
     setCopiedUrl(true);
     sounds.playSuccess();
     setTimeout(() => setCopiedUrl(false), 2500);
   };
 
   const handleCopySitemap = () => {
-    navigator.clipboard.writeText(sitemapUrl);
+    navigator.clipboard?.writeText(sitemapUrl).catch(() => {});
     setCopiedSitemap(true);
     sounds.playSuccess();
     setTimeout(() => setCopiedSitemap(false), 2500);
   };
 
   const handleCopyMetaTag = () => {
-    navigator.clipboard.writeText(metaTagSnippet);
+    navigator.clipboard?.writeText(metaTagSnippet).catch(() => {});
     setCopiedMetaTag(true);
     sounds.playSuccess();
     setTimeout(() => setCopiedMetaTag(false), 2500);
   };
 
   const handleCopyFileHtml = () => {
-    navigator.clipboard.writeText(defaultVerifyFile);
+    navigator.clipboard?.writeText(defaultVerifyFile).catch(() => {});
     setCopiedFileHtml(true);
     sounds.playSuccess();
     setTimeout(() => setCopiedFileHtml(false), 2500);
