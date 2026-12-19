@@ -1,5 +1,5 @@
-import quizzesHandler from '../quizzes.js';
+import { handleQuizzesRequest } from '../_lib/quizzesStore.mjs';
 
 export default function handler(req: any, res: any) {
-  return quizzesHandler(req, res);
+  return handleQuizzesRequest(req, res);
 }
