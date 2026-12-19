@@ -1,4 +1,4 @@
-import { USER_CREATED_QUIZZES } from '../src/data/userCreatedQuizzes';
+import { USER_CREATED_QUIZZES } from '../src/data/userCreatedQuizzes.js';
 
 // In-memory fallback storage for Vercel serverless environment
 let inMemoryQuizzes: any[] = [...USER_CREATED_QUIZZES];

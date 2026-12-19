@@ -208,7 +208,7 @@ function writeCustomQuizzes(quizzes: any[]): boolean {
     // Also mirror to src/data/userCreatedQuizzes.ts so production builds always include all bank soal
     try {
       const userQuizzesFile = path.resolve(__dirname, 'src', 'data', 'userCreatedQuizzes.ts');
-      const tsCode = `import { QuizSet } from '../types/index';\n\nexport const USER_CREATED_QUIZZES: QuizSet[] = ${JSON.stringify(quizzes, null, 2)};\n`;
+      const tsCode = `import type { QuizSet } from '../types/index.js';\n\nexport const USER_CREATED_QUIZZES: QuizSet[] = ${JSON.stringify(quizzes, null, 2)};\n`;
       fs.writeFileSync(userQuizzesFile, tsCode, 'utf-8');
     } catch (e) {
       console.warn('Could not mirror quizzes to userCreatedQuizzes.ts:', e);

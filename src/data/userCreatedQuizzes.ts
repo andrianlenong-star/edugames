@@ -1,4 +1,4 @@
-import { QuizSet } from '../types/index';
+import type { QuizSet } from '../types/index.js';
 
 export const USER_CREATED_QUIZZES: QuizSet[] = [
   {
