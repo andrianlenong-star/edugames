@@ -1452,7 +1452,7 @@ export const AdminDashboard: React.FC<Props> = ({
                                     >
                                       {opts.map((opt, oIdx) => (
                                         <option key={oIdx} value={oIdx}>
-                                          Opsi {letters[oIdx]}: {opt ? opt.slice(0, 32) : `(Pilihan ${letters[oIdx]})`}
+                                          Opsi {letters[oIdx]}: {opt ? (opt.length > 90 ? `${opt.slice(0, 90)}...` : opt) : `(Pilihan ${letters[oIdx]})`}
                                         </option>
                                       ))}
                                     </select>
@@ -1548,7 +1548,7 @@ export const AdminDashboard: React.FC<Props> = ({
                                             {(opt.includes('<') || opt.includes('*') || opt.includes('_')) && (
                                               <div className="text-[11px] text-slate-300 font-medium px-1 flex items-center gap-1.5">
                                                 <span className="text-[9px] text-indigo-400 font-bold uppercase shrink-0">Tampilan Siswa:</span>
-                                                <span className="truncate"><FormattedText text={opt} /></span>
+                                                <span className="break-words whitespace-pre-wrap"><FormattedText text={opt} /></span>
                                               </div>
                                             )}
                                           </div>
@@ -1850,7 +1850,7 @@ export const AdminDashboard: React.FC<Props> = ({
                                             {(opt.includes('<') || opt.includes('*') || opt.includes('_')) && (
                                               <div className="text-[11px] text-slate-300 font-medium px-1 flex items-center gap-1.5">
                                                 <span className="text-[9px] text-cyan-400 font-bold uppercase shrink-0">Tampilan Siswa:</span>
-                                                <span className="truncate"><FormattedText text={opt} /></span>
+                                                <span className="break-words whitespace-pre-wrap"><FormattedText text={opt} /></span>
                                               </div>
                                             )}
                                           </div>

@@ -630,16 +630,21 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
 
                                 {!isEditing && (
                                   <>
-                                    <p className="text-xs sm:text-sm font-bold text-white line-clamp-2">
+                                    <p className="text-xs sm:text-sm font-bold text-white break-words whitespace-pre-wrap leading-relaxed">
                                       <FormattedText text={q.question || '(Belum ada teks soal)'} />
                                     </p>
-                                    {q.type === 'multiple_choice' && q.options && q.options.length > 0 && (
-                                      <div className="text-[11px] text-slate-400 line-clamp-1">
-                                        Pilihan: {q.options.join(' • ')}
+                                    {(q.type === 'multiple_choice' || q.type === 'complex_multiple_choice') && q.options && q.options.length > 0 && (
+                                      <div className="text-[11px] text-slate-300 space-y-0.5 break-words whitespace-pre-wrap pt-1">
+                                        {q.options.map((opt, oIdx) => (
+                                          <div key={oIdx}>
+                                            <span className="font-extrabold text-indigo-300">{String.fromCharCode(65 + oIdx)}.</span>{' '}
+                                            <FormattedText text={opt} />
+                                          </div>
+                                        ))}
                                       </div>
                                     )}
                                     {q.type === 'matching' && q.matchingPairs && q.matchingPairs.length > 0 && (
-                                      <div className="text-[11px] text-amber-300/80 line-clamp-1">
+                                      <div className="text-[11px] text-amber-300/80 break-words whitespace-pre-wrap">
                                         Pasangan: {q.matchingPairs.map((p) => `${p.left} ↔ ${p.right}`).join(', ')}
                                       </div>
                                     )}
@@ -748,74 +753,77 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                 </div>
 
                                 {/* Multiple Choice Options */}
-                                {q.type === 'multiple_choice' && (
-                                  <div className="space-y-2">
-                                    <label className="block text-xs font-extrabold text-indigo-300">
-                                      Pilihan Jawaban (Klik lingkaran untuk memilih kunci yang benar):
-                                    </label>
-                                    {['A', 'B', 'C', 'D'].map((letter, optIdx) => {
-                                      const currentOpts = q.options && q.options.length >= 4 ? q.options : ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'];
-                                      const effectiveIdx = resolveMultipleChoiceCorrectIndex({
-                                        options: currentOpts,
-                                        correctIndex: q.correctIndex,
-                                        correctAnswer: q.correctAnswer,
-                                      });
-                                      const isCorrect = effectiveIdx === optIdx;
+                                {q.type === 'multiple_choice' && (() => {
+                                  const currentOpts = q.options && q.options.length >= 4 ? q.options : ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'];
+                                  const effectiveIdx = resolveMultipleChoiceCorrectIndex({
+                                    options: currentOpts,
+                                    correctIndex: q.correctIndex,
+                                    correctAnswer: q.correctAnswer,
+                                  });
+                                  return (
+                                    <div className="space-y-2">
+                                      <label className="block text-xs font-extrabold text-indigo-300">
+                                        Pilihan Jawaban (Klik huruf untuk memilih kunci yang benar):
+                                      </label>
+                                      {currentOpts.map((optVal, optIdx) => {
+                                        const letter = String.fromCharCode(65 + optIdx);
+                                        const isCorrect = effectiveIdx === optIdx;
 
-                                      return (
-                                        <div
-                                          key={letter}
-                                          className={`flex items-center gap-2 p-2 rounded-xl border transition-all ${
-                                            isCorrect
-                                              ? 'bg-emerald-950/40 border-emerald-500/60'
-                                              : 'bg-slate-900 border-slate-800'
-                                          }`}
-                                        >
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              sounds.playClick();
-                                              handleUpdateQuestion(originalIdx, {
-                                                correctIndex: optIdx,
-                                                correctAnswer: currentOpts[optIdx],
-                                              });
-                                            }}
-                                            className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center transition-all cursor-pointer ${
+                                        return (
+                                          <div
+                                            key={letter}
+                                            className={`flex items-start gap-2 p-2 rounded-xl border transition-all ${
                                               isCorrect
-                                                ? 'bg-emerald-600 text-white shadow-sm'
-                                                : 'bg-slate-800 text-slate-400 hover:text-white'
+                                                ? 'bg-emerald-950/40 border-emerald-500/60'
+                                                : 'bg-slate-900 border-slate-800'
                                             }`}
-                                            title="Jadikan sebagai kunci jawaban benar"
                                           >
-                                            {letter}
-                                          </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                sounds.playClick();
+                                                handleUpdateQuestion(originalIdx, {
+                                                  correctIndex: optIdx,
+                                                  correctAnswer: currentOpts[optIdx],
+                                                });
+                                              }}
+                                              className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center shrink-0 mt-0.5 transition-all cursor-pointer ${
+                                                isCorrect
+                                                  ? 'bg-emerald-600 text-white shadow-sm'
+                                                  : 'bg-slate-800 text-slate-400 hover:text-white'
+                                              }`}
+                                              title="Jadikan sebagai kunci jawaban benar"
+                                            >
+                                              {letter}
+                                            </button>
 
-                                          <input
-                                            type="text"
-                                            value={currentOpts[optIdx] || ''}
-                                            onChange={(e) => {
-                                              const updated = [...currentOpts];
-                                              updated[optIdx] = e.target.value;
-                                              handleUpdateQuestion(originalIdx, {
-                                                options: updated,
-                                                correctIndex: effectiveIdx,
-                                                correctAnswer: isCorrect ? e.target.value : currentOpts[effectiveIdx] || q.correctAnswer,
-                                              });
-                                            }}
-                                            placeholder={`Teks pilihan ${letter}...`}
-                                            className="flex-1 bg-transparent text-xs text-white font-bold focus:outline-none"
-                                          />
+                                            <textarea
+                                              rows={2}
+                                              value={optVal || ''}
+                                              onChange={(e) => {
+                                                const updated = [...currentOpts];
+                                                updated[optIdx] = e.target.value;
+                                                handleUpdateQuestion(originalIdx, {
+                                                  options: updated,
+                                                  correctIndex: effectiveIdx,
+                                                  correctAnswer: isCorrect ? e.target.value : currentOpts[effectiveIdx] || q.correctAnswer,
+                                                });
+                                              }}
+                                              placeholder={`Teks pilihan ${letter}...`}
+                                              className="flex-1 min-w-0 bg-transparent text-xs text-white font-bold focus:outline-none resize-y leading-relaxed"
+                                            />
 
-                                          {isCorrect && (
-                                            <span className="text-[10px] font-black uppercase text-emerald-400 px-2 py-0.5 rounded bg-emerald-500/20">
-                                              Kunci Benar
-                                            </span>
-                                          )}
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
+                                            {isCorrect && (
+                                              <span className="text-[10px] font-black uppercase text-emerald-400 px-2 py-0.5 rounded bg-emerald-500/20 shrink-0 mt-0.5">
+                                                Kunci Benar
+                                              </span>
+                                            )}
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  );
+                                })()}
 
                                 {/* True / False Editor */}
                                 {q.type === 'true_false' && (

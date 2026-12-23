@@ -1730,7 +1730,7 @@ export const QuestionCreator: React.FC<Props> = ({ onSaveQuiz, onCancel }) => {
                               )}
                             </div>
 
-                            <h4 className="text-sm font-bold text-white line-clamp-2">
+                            <h4 className="text-sm font-bold text-white break-words whitespace-pre-wrap leading-snug">
                               <FormattedText text={q.question || '(Belum ada teks pertanyaan)'} />
                             </h4>
 

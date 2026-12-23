@@ -141,7 +141,7 @@ export const WaygroundRedemptionRound: React.FC<Props> = ({
                     <span className="w-8 h-8 rounded-xl bg-purple-600/30 text-purple-300 font-black text-xs flex items-center justify-center shrink-0 border border-purple-500/40">
                       #{idx + 1}
                     </span>
-                    <p className="text-xs sm:text-sm font-bold text-slate-200 group-hover:text-white truncate">
+                    <p className="text-xs sm:text-sm font-bold text-slate-200 group-hover:text-white break-words whitespace-pre-wrap leading-snug">
                       {rec.question.question}
                     </p>
                   </div>

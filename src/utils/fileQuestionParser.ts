@@ -555,11 +555,13 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
         while (opts.length < 4) {
           opts.push(`Pilihan ${String.fromCharCode(65 + opts.length)}`);
         }
-        options = opts.slice(0, 4);
+        options = opts.slice(0, 5);
 
-        const letters = rawKey.toUpperCase().match(/[A-D]/g) || [];
+        const letters = rawKey.toUpperCase().match(/[A-E]/g) || [];
         if (letters.length > 0) {
-          correctIndices = Array.from(new Set(letters.map((l) => l.charCodeAt(0) - 65)));
+          correctIndices = Array.from(
+            new Set(letters.map((l) => l.charCodeAt(0) - 65).filter((i) => i < options!.length))
+          );
         } else {
           correctIndices = [0, 1];
         }
@@ -570,7 +572,7 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
         while (opts.length < 4) {
           opts.push(`Pilihan ${String.fromCharCode(65 + opts.length)}`);
         }
-        options = opts.slice(0, 4);
+        options = opts.slice(0, 5);
 
         const keyTrimmed = rawKey.trim();
         const keyTokenMatch = keyTrimmed.match(/^(?:opsi|pilihan|jawaban|kunci)?\s*[\(\[]?\s*([A-E])\s*[\)\.\]]?$/i);
@@ -705,131 +707,151 @@ export function parseQuestionsFromRawText(
     .replace(/[‘’]/g, "'");
 
   // 2. Extract separate bottom answer key table if present at the end of the document
-  // e.g., "KUNCI JAWABAN: 1. A, 2. B, 3. Benar, 4. ..."
+  // e.g., "\nKUNCI JAWABAN:\n1. A, 2. B, 3. Benar"
   const bottomKeyMap = new Map<number, string>();
   const bottomKeyHeaderMatch = text.match(
-    /\n\s*(?:KUNCI\s+JAWABAN|KUNCI\s+SOAL|ANSWER\s+KEYS?|KUNCI\s+DAN\s+PEMBAHASAN)[\s\:\-]+([\s\S]+)$/i
+    /(?:^|\n)[ \t]*(?:KUNCI\s+JAWABAN|KUNCI\s+SOAL|ANSWER\s+KEYS?|KUNCI\s+DAN\s+PEMBAHASAN)[ \t]*(?:[:\-][ \t]*)?(?:\n|$)([\s\S]+)$/i
   );
 
   if (bottomKeyHeaderMatch) {
     const bottomKeySection = bottomKeyHeaderMatch[1];
     const looksLikeInlineQuestions =
-      /\n\s*[A-D][\.\)]\s+/i.test(bottomKeySection) ||
-      /\n\s*(?:Kunci|Jawaban|Pembahasan)[\s\:]/i.test(bottomKeySection);
+      /\n[ \t]*[A-E][\.\)][ \t]+/.test(bottomKeySection) ||
+      /\n[ \t]*(?:Kunci(?:\s*Jawaban)?|Jawaban(?:\s*Benar)?|Pembahasan)[ \t]*[:=]/i.test(bottomKeySection);
 
     if (!looksLikeInlineQuestions) {
-      const keyPairRegex = /(?:(?:No\.?|Nomor)?\s*(\d{1,3})[\.\:\)]\s*([^\n,;]+))/gi;
+      const keyPairRegex =
+        /(?:(?:No\.?|Nomor)?\s*(\d{1,3})[\.\:\)]\s*([^\n;]+?))(?=(?:[ \t]*,?[ \t]*(?:No\.?|Nomor)?\s*\d{1,3}[\.\:\)]\s|[;\n]|$))/gi;
       const parsedPairs: { num: number; val: string }[] = [];
       let km: RegExpExecArray | null;
       while ((km = keyPairRegex.exec(bottomKeySection)) !== null) {
         const qNum = parseInt(km[1], 10);
-        const qKeyVal = km[2].trim();
+        const qKeyVal = km[2].replace(/,\s*$/, '').trim();
         if (!isNaN(qNum) && qKeyVal) {
           parsedPairs.push({ num: qNum, val: qKeyVal });
         }
       }
       if (parsedPairs.length > 0) {
         parsedPairs.forEach((p) => bottomKeyMap.set(p.num, p.val));
-        // Remove the bottom key section from main text so it doesn't get treated as questions
         text = text.slice(0, bottomKeyHeaderMatch.index);
       }
     }
   }
 
-  // 3. Ensure section headers have clear preceding newlines
+  // 3. Ensure explicit section headers have clear preceding newlines
   text = text.replace(
-    /([^\n\r])\s+(?=(?:(?:BAGIAN|ROMAN|ROMAWI|PART)\s*(?:[IVX]+|[A-D]|\d+)[\.\:\-]|(?:PILIHAN\s+GANDA|BENAR\s*[\/-]?\s*SALAH|ISIAN\s*SINGKAT|MENJODOHKAN))\b)/gi,
+    /([^\n\r])[ \t]+(?=(?:BAGIAN|ROMAWI|PART)\s+(?:[IVX]+|[A-D]|\d+)[\.\:\-\s]+)/gi,
     '$1\n\n'
   );
 
-  // 4. Ensure question numbers have clear preceding newlines
-  // Matches: "1. Soal", "2) Soal", "No. 3:", "Pertanyaan 4."
+  // 4. Ensure explicit question labels have clear preceding newlines without breaking inline (1) (2) lists or years/ratios
   text = text.replace(
-    /([^\n\r])\s+(?=(?:(?:Soal|Pertanyaan|No\.?|Nomor|Butir)\s*(?:ke-?\d+|\d+)?[\.\:\)]|\b\d{1,3}[\.\)\:]|\(\d{1,3}\)|\[\d{1,3}\])\s+[^\n\r])/gi,
+    /([^\n\r])[ \t]+(?=(?:(?:Soal|Pertanyaan|Nomor|Butir)\s+(?:ke-?\d+|\d+)[\.\:\)]?|No\.?\s*\d{1,3}[\.\:\)])\s+[^\n\r])/gi,
     '$1\n'
   );
 
-  // 5. Ensure options A-E have clear preceding newlines if they are inline
+  // 5. Ensure uppercase inline options A-E have clear preceding newlines (do NOT split lowercase abbreviations like "a.l.", "s.d.", "(a)")
   text = text.replace(
-    /([^\n\r])\s+(?=(?:\*?\s*[A-Ea-e][\.\)]|\*?\s*\[[A-Ea-e]\]|\*?\s*\([A-Ea-e]\))\s+[^\n\r])/g,
-    '$1\n'
+    /([^\n\r])[ \t]+(?=(?:\*?[A-E][\.\)]|\*?\[[A-E]\]|\*?\([A-E]\))[ \t]+[^\n\r])/g,
+    (match, prevChar, offset, full) => {
+      // Only break when preceded by sentence/option boundary or multi-space, keeping "Vitamin A. ..." mid-sentence intact if possible
+      const before = full.slice(Math.max(0, offset - 35), offset + 1);
+      if (/(?:Vitamin|Huruf|Golongan|Kelas|Blok|Tipe|Bagian|Poin|Opsi|Pilihan|Ruang|Kelompok|Grup)\s*$/i.test(before)) {
+        return match;
+      }
+      return `${prevChar}\n`;
+    }
   );
 
-  // 6. Ensure keywords (Kunci, Jawaban, Pembahasan, Petunjuk) have newlines
+  // 6. Ensure explicit metadata keywords WITH colon/equals have newlines (do NOT break Indonesian sentences containing "jawaban", "kunci", "petunjuk", "penjelasan"!)
   text = text.replace(
-    /([^\n\r])\s+(?=(?:Kunci|Jawaban|Kunci\s*Jawaban|Answer|Key|Jwb|Pembahasan|Penjelasan|Petunjuk|Hint)[\s\:\-]+)/gi,
+    /([^\n\r])[ \t]+(?=(?:Kunci\s*Jawaban|Jawab(?:an)?\s*Benar|Kunci|Jawaban|Answer|Key|Jwb|Pembahasan|Penjelasan|Petunjuk|Hint)[ \t]*[:=][ \t]*)/gi,
     '$1\n'
   );
 
   const lines = text.split('\n');
 
-  // Detect Section Headers (e.g. "I. PILIHAN GANDA", "B. BENAR / SALAH", "C. ISIAN SINGKAT", "D. MENJODOHKAN")
+  // Detect Section Headers strictly (avoid deleting real question lines that mention "benar atau salah", "pasangkan", "melengkapi", etc.)
   const isSectionHeader = (line: string): QuestionType | null => {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.length > 100) return null;
+    if (!trimmed || trimmed.length > 70) return null;
 
-    // Must not be a numbered question (e.g. "1. Soal...")
+    // Never treat a numbered question or question ending with '?' as a section header
     if (/^\d{1,3}[\.\)]\s+/.test(trimmed)) return null;
+    if (trimmed.endsWith('?') || /\.\.\.|…/.test(trimmed)) return null;
 
     const lower = trimmed.toLowerCase();
 
-    // Check complex multiple choice section (Check first!)
+    // Reject full prose sentences
     if (
-      /(?:pilihan\s+ganda\s+kompleks|pg\s*kompleks|kompleks|multiple\s*response|multi-select)/i.test(
+      /\b(adalah|merupakan|sebutkan|tentukan|perhatikan|bacalah|manakah|berikut\s+ini|di\s+atas|di\s+bawah|dengan\s+tepat|yang\s+benar|yang\s+tepat)\b/i.test(
         lower
+      )
+    ) {
+      return null;
+    }
+
+    const stripped = trimmed
+      .replace(/^(?:(?:bagian|romawi|part)\s+)?(?:[ivx]+|[a-e]|\d+)[\.\)\-\:\s]+/i, '')
+      .replace(/[\:\-\s]+$/, '')
+      .trim()
+      .toLowerCase();
+
+    if (
+      /^(?:soal\s+)?(?:pilihan\s+ganda\s+kompleks|pg\s*kompleks|multiple\s*response|multi-select)(?:\s*\(.*\))?$/i.test(
+        stripped
       )
     ) {
       return 'complex_multiple_choice';
     }
 
-    // Check multiple choice section
-    if (/(?:pilihan\s+ganda|pilgan|multiple\s*choice)/i.test(lower)) {
+    if (
+      /^(?:soal\s+)?(?:pilihan\s+ganda|pilgan|multiple\s*choice)(?:\s*\(.*\))?$/i.test(stripped)
+    ) {
       return 'multiple_choice';
     }
 
-    // Check true / false section
     if (
-      /(?:benar\s*[\/-]?\s*salah|true\s*[\/-]?\s*false|benar\s+atau\s+salah|soal\s*b\s*[\/-]?\s*s|\bb\s*\/\s*s\b)/i.test(
-        lower
+      /^(?:soal\s+)?(?:benar\s*[\/\-]?\s*salah|true\s*[\/\-]?\s*false|benar\s+atau\s+salah|b\s*[\/\-]\s*s)(?:\s*\(.*\))?$/i.test(
+        stripped
       )
     ) {
       return 'true_false';
     }
 
-    // Check fill in blank section
     if (
-      /(?:isian\s*singkat|soal\s*isian|fill\s*in|jawaban\s*singkat|uraian\s*singkat|melengkapi)/i.test(
-        lower
+      /^(?:soal\s+)?(?:isian\s*singkat|isian|fill\s*in(?:\s+the\s+blanks?)?|jawaban\s*singkat|uraian\s*singkat)(?:\s*\(.*\))?$/i.test(
+        stripped
       )
     ) {
       return 'fill_blank';
     }
 
-    // Check matching section
-    if (/(?:menjodohkan|soal\s*jodoh|pasangkan|cocokkan|matching)/i.test(lower)) {
+    if (/^(?:soal\s+)?(?:menjodohkan|jodohkan|matching)(?:\s*\(.*\))?$/i.test(stripped)) {
       return 'matching';
     }
 
     return null;
   };
 
-  // Detect Question Start Lines
+  // Detect Question Start Lines strictly (prevent "10.000", "1.500", "07:30", "12-5" from creating fake questions!)
   const isQuestionStart = (line: string): boolean => {
     const trimmed = line.trim();
     if (!trimmed) return false;
 
-    // e.g. "1. ", "1.", "1) ", "1)", "(1) ", "[1] ", "1 - "
-    if (/^\d{1,3}[\.\)\:\-]\s*/.test(trimmed)) return true;
-    if (/^\(\d{1,3}\)\s*/.test(trimmed)) return true;
-    if (/^\[\d{1,3}\]\s*/.test(trimmed)) return true;
+    // Require whitespace after delimiter (e.g. "1. Soal", "1) Soal", "1: Soal", "1 - Soal")
+    if (/^\d{1,3}[\.\)\:]\s+\S/.test(trimmed)) return true;
+    if (/^\d{1,3}\s+[-]\s+\S/.test(trimmed)) return true;
+    if (/^\(\d{1,3}\)\s+\S/.test(trimmed)) return true;
+    if (/^\[\d{1,3}\]\s+\S/.test(trimmed)) return true;
 
     // e.g. "No. 1 ", "Nomor 1:", "Soal 1.", "Pertanyaan 1:", "Butir 1:"
-    if (/^(?:Soal|Pertanyaan|No\.?|Nomor|Butir)\s*(?:ke-?\d+|\d+)?[\.\:\)]?\s+/i.test(trimmed)) {
+    if (/^(?:Soal|Pertanyaan|No\.?|Nomor|Butir)\s*(?:ke-?\d+|\d+)\s*[\.\:\)]?\s+/i.test(trimmed)) {
       return true;
     }
 
     // e.g. "Q1: ", "Q.1 "
-    if (/^q\s*\.?\s*\d{1,3}[\.\:\)]\s*/i.test(trimmed)) return true;
+    if (/^q\s*\.?\s*\d{1,3}[\.\:\)]\s+\S/i.test(trimmed)) return true;
 
     return false;
   };
@@ -885,11 +907,7 @@ export function parseQuestionsFromRawText(
       continue;
     }
 
-    // Skip top document title/metadata before first question begins
-    if (!hasFoundFirstQuestion && isDocumentMetadata(trimmed)) {
-      continue;
-    }
-
+    // Check question start BEFORE metadata check so Question #1 is never skipped
     if (isQuestionStart(trimmed)) {
       hasFoundFirstQuestion = true;
       if (currentBlockLines.length > 0) {
@@ -899,6 +917,8 @@ export function parseQuestionsFromRawText(
         });
       }
       currentBlockLines = [trimmed];
+    } else if (!hasFoundFirstQuestion && isDocumentMetadata(trimmed)) {
+      continue;
     } else {
       if (hasFoundFirstQuestion && currentBlockLines.length > 0) {
         currentBlockLines.push(trimmed);
@@ -938,43 +958,83 @@ export function parseQuestionsFromRawText(
     let detectedKey = '';
     let explanation = '';
     let hint = '';
+    let lastField: 'question' | 'option' | 'key' | 'explanation' | 'hint' | null = null;
 
     // Extract question number from first line if available
     let questionNumber = index + 1;
-    const numMatch = blockLines[0].match(/^(?:(?:Soal|No\.?|Nomor|Pertanyaan)?\s*(\d{1,3}))[\.\:\)\-]/i);
+    const numMatch = blockLines[0].match(/^(?:(?:Soal|No\.?|Nomor|Pertanyaan|Butir)?\s*(\d{1,3}))[\.\:\)]/i);
     if (numMatch) {
       const parsedNum = parseInt(numMatch[1], 10);
       if (!isNaN(parsedNum)) questionNumber = parsedNum;
     }
 
     for (const line of blockLines) {
-      // 1. Answer Key Line (e.g. "Kunci: A", "Jawaban: B", "Kunci Jawaban: Benar", "Jwb: A")
+      // 1. Answer Key Line (require ':' or '=' so normal prose sentences containing "jawaban"/"kunci" are NEVER truncated!)
       const keyMatch = line.match(
-        /^(?:Kunci\s*Jawaban|Jawab(?:an)?\s*Benar|Kunci|Jawaban|Answer|Key|Jwb)[\s\:\-]+(.+)$/i
+        /^(?:Kunci\s*Jawaban|Jawab(?:an)?\s*Benar|Kunci|Jawaban|Answer|Key|Jwb)[ \t]*[:=][ \t]*(.+)$/i
       );
       if (keyMatch) {
         detectedKey = keyMatch[1].trim();
+        lastField = 'key';
         continue;
       }
 
       // 2. Explanation Line
-      const expMatch = line.match(/^(?:Pembahasan|Penjelasan|Explanation|Catatan)[\s\:\-]+(.+)$/i);
+      const expMatch = line.match(/^(?:Pembahasan|Penjelasan|Explanation|Catatan)[ \t]*[:=][ \t]*(.+)$/i);
       if (expMatch) {
         explanation = expMatch[1].trim();
+        lastField = 'explanation';
         continue;
       }
 
       // 3. Hint Line
-      const hintMatch = line.match(/^(?:Petunjuk|Hint|Tips|Clue)[\s\:\-]+(.+)$/i);
+      const hintMatch = line.match(/^(?:Petunjuk|Hint|Tips|Clue)[ \t]*[:=][ \t]*(.+)$/i);
       if (hintMatch) {
         hint = hintMatch[1].trim();
+        lastField = 'hint';
         continue;
       }
 
-      // 4. Options Line
-      // Single option line: e.g. "A. Opsi", "a) Opsi", "*C. Opsi", "(A) Opsi", "[A] Opsi"
+      // 4a. Check inline multiple options on the same line FIRST (e.g. "A. Opsi 1  B. Opsi 2  C. Opsi 3  D. Opsi 4")
+      const inlineOptRegex = new RegExp(
+        '(?:^|\\s)(\\*?)[ \\t]*(?:([A-E])[\\.\\)\\:]|\\[([A-E])\\]|\\(([A-E])\\))[ \\t]+([^\\n\\r]+?)(?=(?:[ \\t]+\\*?[ \\t]*(?:[A-E][\\.\\)\\:]|\\[[A-E]\\]|\\([A-E]\\))[ \\t]+|[ \\t]+(?:Kunci|Jawaban|Pembahasan|Petunjuk)[ \\t]*[:=]|$))',
+        'g'
+      );
+      const matches: RegExpExecArray[] = [];
+      let m: RegExpExecArray | null;
+      while ((m = inlineOptRegex.exec(line)) !== null) {
+        matches.push(m);
+      }
+
+      if (matches.length >= 2) {
+        // Preserve any question text appearing before the first inline option marker
+        const firstIdx = matches[0].index ?? 0;
+        const prefix = line.slice(0, firstIdx).trim();
+        if (prefix && !questionText) {
+          questionText = prefix
+            .replace(
+              /^(?:(?:Soal|Pertanyaan|No\.?|Nomor|Butir)\s*(?:ke-?\d+|\d+)\s*[\.\:\)]?\s*|^\d{1,3}[\.\)\:]\s+|^\d{1,3}\s+[-]\s+|^\(\d{1,3}\)\s+|^\[\d{1,3}\]\s+)/i,
+              ''
+            )
+            .trim();
+        }
+        matches.forEach((item) => {
+          const isMarked =
+            item[1] === '*' || item[5].endsWith('*') || /\(benar\)$/i.test(item[5]);
+          const letter = (item[2] || item[3] || item[4]).toUpperCase();
+          const optText = item[5]
+            .replace(/\*$/, '')
+            .replace(/\(benar\)$/i, '')
+            .trim();
+          rawOptions.push({ letter, text: optText, isMarkedCorrect: isMarked });
+        });
+        lastField = 'option';
+        continue;
+      }
+
+      // 4b. Single option line: e.g. "A. Opsi", "a) Opsi", "*C. Opsi", "(A) Opsi", "[A] Opsi"
       const singleOptMatch = line.match(
-        /^(\*?)\s*(?:([A-Ea-e])[\.\)\:\-]|\[([A-Ea-e])\]|\(([A-Ea-e])\))\s*(.+)$/
+        /^(\*?)[ \t]*(?:([A-Ea-e])[\.\)\:]|\[([A-Ea-e])\]|\(([A-Ea-e])\))[ \t]+(.+)$/
       );
       if (singleOptMatch) {
         const isMarked =
@@ -990,47 +1050,44 @@ export function parseQuestionsFromRawText(
           .replace(/\*$/, '')
           .replace(/\(benar\)$/i, '')
           .trim();
-        rawOptions.push({ letter, text: optText, isMarkedCorrect: isMarked });
-        continue;
-      }
-
-      // Inline multiple options: e.g. "A. Pilihan 1  B. Pilihan 2  C. Pilihan 3  D. Pilihan 4"
-      const inlineOptRegex = new RegExp(
-        '(?:^|\\s)(\\*?)\\s*(?:([A-Ea-e])[\\.\\)\\:\\-]|\\[([A-Ea-e])\\]|\\(([A-Ea-e])\\))\\s*([^\\n\\r]+?)(?=(?:\\s+\\*?\\s*(?:[A-Ea-e][\\.\\)\\:\\-]|\\[[A-Ea-e]\\]|\\([A-Ea-e]\\))|\\s+(?:Kunci|Jawaban|Pembahasan|Petunjuk)|$))',
-        'gi'
-      );
-      const matches: RegExpExecArray[] = [];
-      let m: RegExpExecArray | null;
-      while ((m = inlineOptRegex.exec(line)) !== null) {
-        matches.push(m);
-      }
-
-      if (matches.length >= 2) {
-        matches.forEach((item) => {
-          const isMarked =
-            item[1] === '*' || item[5].endsWith('*') || /\(benar\)$/i.test(item[5]);
-          const letter = (item[2] || item[3] || item[4]).toUpperCase();
-          const optText = item[5]
-            .replace(/\*$/, '')
-            .replace(/\(benar\)$/i, '')
-            .trim();
+        // Avoid treating lowercase "a. ..." continuation inside a question when no uppercase A exists unless line really starts with A/a
+        const isPlausibleOption =
+          rawOptions.length > 0 ||
+          letter === 'A' ||
+          /[A-E]/.test(singleOptMatch[2] || singleOptMatch[3] || singleOptMatch[4] || '');
+        if (isPlausibleOption) {
           rawOptions.push({ letter, text: optText, isMarkedCorrect: isMarked });
-        });
-        continue;
+          lastField = 'option';
+          continue;
+        }
       }
 
-      // 5. Accumulate Question Text
+      // 5. Accumulate Question Text or Multi-Line Continuation (NEVER drop wrapped option/explanation/hint lines!)
       if (!questionText) {
-        // Strip leading number or prefix from question line
         const stripped = line
           .replace(
-            /^(?:(?:Soal|Pertanyaan|No\.?|Nomor|Butir)\s*(?:ke-?\d+|\d+)?[\.\:\)]?\s*|^\d{1,3}[\.\)\:\-]\s*|^\(\d{1,3}\)\s*|^\[\d{1,3}\]\s*)/i,
+            /^(?:(?:Soal|Pertanyaan|No\.?|Nomor|Butir)\s*(?:ke-?\d+|\d+)\s*[\.\:\)]?\s*|^\d{1,3}[\.\)\:]\s+|^\d{1,3}\s+[-]\s+|^\(\d{1,3}\)\s+|^\[\d{1,3}\]\s+)/i,
             ''
           )
           .trim();
         questionText = stripped || line;
-      } else if (rawOptions.length === 0 && !detectedKey) {
+        lastField = 'question';
+      } else if (lastField === 'option' && rawOptions.length > 0) {
+        const lastOpt = rawOptions[rawOptions.length - 1];
+        const cleanContinuation = line.replace(/\*$/, '').replace(/\(benar\)$/i, '').trim();
+        if (/\*$/.test(line) || /\(benar\)$/i.test(line)) {
+          lastOpt.isMarkedCorrect = true;
+        }
+        lastOpt.text = `${lastOpt.text} ${cleanContinuation}`.replace(/\s+/g, ' ').trim();
+      } else if (lastField === 'explanation') {
+        explanation = `${explanation} ${line}`.replace(/\s+/g, ' ').trim();
+      } else if (lastField === 'hint') {
+        hint = `${hint} ${line}`.replace(/\s+/g, ' ').trim();
+      } else if (lastField === 'key') {
+        // Ignore unexpected trailing junk only if clearly separate; otherwise skip
+      } else {
         questionText += '\n' + line;
+        lastField = 'question';
       }
     }
 
@@ -1124,19 +1181,21 @@ export function parseQuestionsFromRawText(
           finalOpts.push(`Pilihan ${String.fromCharCode(65 + finalOpts.length)}`);
         }
       }
-      options = finalOpts.slice(0, 4);
+      options = finalOpts.slice(0, 5);
 
       // Check marked options (*)
       const markedIndices = sortedOpts
         .map((o, idx) => (o.isMarkedCorrect ? idx : -1))
-        .filter((idx) => idx >= 0);
+        .filter((idx) => idx >= 0 && idx < options!.length);
 
       if (markedIndices.length > 0) {
         correctIndices = markedIndices;
       } else {
-        const letters = detectedKey.toUpperCase().match(/[A-D]/g) || [];
+        const letters = detectedKey.toUpperCase().match(/[A-E]/g) || [];
         if (letters.length > 0) {
-          correctIndices = Array.from(new Set(letters.map((l) => l.charCodeAt(0) - 65)));
+          correctIndices = Array.from(
+            new Set(letters.map((l) => l.charCodeAt(0) - 65).filter((i) => i < options!.length))
+          );
         } else {
           correctIndices = [0, 1];
         }
@@ -1154,7 +1213,7 @@ export function parseQuestionsFromRawText(
           finalOpts.push(`Pilihan ${String.fromCharCode(65 + finalOpts.length)}`);
         }
       }
-      options = finalOpts.slice(0, 4);
+      options = finalOpts.slice(0, 5);
 
       // Check marked option first (*)
       const markedIdx = sortedOpts.findIndex((o) => o.isMarkedCorrect);
@@ -1238,10 +1297,10 @@ export function parseQuestionsFromRawText(
       acceptableAnswers = [correctAnswer, correctAnswer.toLowerCase()];
     }
 
-    // Clean question text of lingering keys or instructions
+    // Clean question text ONLY of explicit metadata lines with ':' or '=' (never strip normal prose words!)
     questionText = questionText
-      .replace(/(?:Kunci|Jawaban|Kunci\s*Jawaban|Answer|Key|Jwb)[\s\:\-]+.+$/i, '')
-      .replace(/(?:Pembahasan|Penjelasan|Explanation|Petunjuk|Hint)[\s\:\-]+.+$/i, '')
+      .replace(/\n?(?:Kunci\s*Jawaban|Jawab(?:an)?\s*Benar|Kunci|Jawaban|Answer|Key|Jwb)[ \t]*[:=][ \t]*.+$/gim, '')
+      .replace(/\n?(?:Pembahasan|Penjelasan|Explanation|Petunjuk|Hint)[ \t]*[:=][ \t]*.+$/gim, '')
       .trim();
 
     questions.push({

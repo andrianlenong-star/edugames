@@ -134,9 +134,9 @@ export const MultipleChoiceQuestion: React.FC<Props> = ({
                   onSelectAnswer(opt);
                 }
               }}
-              className={`btn-3d flex items-center p-4 md:p-5 rounded-2xl font-bold text-left transition-all duration-150 cursor-pointer disabled:cursor-default relative ${btnClass}`}
+              className={`btn-3d flex items-start p-4 md:p-5 rounded-2xl font-bold text-left transition-all duration-150 cursor-pointer disabled:cursor-default relative ${btnClass}`}
             >
-              <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-black/25 shrink-0 mr-3.5 text-white">
+              <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-black/25 shrink-0 mr-3.5 mt-0.5 text-white">
                 {isAnswerSubmitted && isCorrect ? (
                   <Check className="w-6 h-6 stroke-[3]" />
                 ) : isAnswerSubmitted && isWrong ? (
@@ -154,17 +154,17 @@ export const MultipleChoiceQuestion: React.FC<Props> = ({
                 )}
               </div>
 
-              <div className="flex-1 pr-2">
+              <div className="flex-1 min-w-0 pr-2">
                 <span className="text-xs uppercase font-extrabold tracking-wider opacity-75 block mb-0.5">
-                  Pilihan {style.letter}
+                  Pilihan {String.fromCharCode(65 + idx)}
                 </span>
-                <span className="text-base md:text-lg leading-snug line-clamp-3">
+                <span className="text-base md:text-lg leading-snug block break-words whitespace-pre-wrap">
                   <FormattedText text={opt} />
                 </span>
               </div>
 
-              <span className="hidden sm:inline-block text-xs font-mono px-2 py-0.5 rounded bg-black/20 text-white/80 shrink-0">
-                [{style.key}]
+              <span className="hidden sm:inline-block text-xs font-mono px-2 py-0.5 rounded bg-black/20 text-white/80 shrink-0 mt-1">
+                [{idx + 1}]
               </span>
             </button>
           );

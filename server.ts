@@ -576,8 +576,9 @@ app.post('/api/extract-pdf-text', async (req, res) => {
     const { PDFParse } = await import('pdf-parse');
     const parser: any = new PDFParse({ data: buffer, verbosity: 0 });
     await parser.load();
-    const text = await parser.getText();
-    return res.json({ success: true, text: text || '' });
+    const result = await parser.getText();
+    const text = typeof result === 'string' ? result : result?.text || '';
+    return res.json({ success: true, text });
   } catch (err: any) {
     console.error('Server PDF extract error:', err);
     return res.status(500).json({ error: err?.message || 'Gagal mengekstrak teks PDF' });
