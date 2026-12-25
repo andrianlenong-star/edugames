@@ -234,33 +234,6 @@ export const QuestionSingleEditor: React.FC<Props> = ({
 
         return (
           <div className="p-4 rounded-2xl bg-slate-800/40 border border-slate-700/60 space-y-3.5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-700/60 pb-3">
-              <div>
-                <label className="text-xs font-black text-emerald-400 flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  <span>Kunci Jawaban Benar (Pilihan Ganda Biasa - 1 Jawaban):</span>
-                </label>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Klik radio, huruf, atau tombol "Jadikan Kunci" pada satu opsi yang benar.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-bold text-slate-400">Pilih Kunci:</span>
-                <select
-                  value={effectiveCorrectIdx}
-                  onChange={(e) => handleSetCorrectOption(parseInt(e.target.value, 10))}
-                  className="bg-emerald-950/80 border border-emerald-500/60 text-emerald-300 font-black text-xs px-3 py-1.5 rounded-xl cursor-pointer"
-                >
-                  {opts.map((opt, oIdx) => (
-                    <option key={oIdx} value={oIdx}>
-                      Opsi {letters[oIdx]}: {opt ? (opt.length > 90 ? `${opt.slice(0, 90)}...` : opt) : `(Pilihan ${letters[oIdx]})`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
             {/* Quick Option Selector Pills */}
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-bold text-slate-400 mr-1">Pilihan Cepat Kunci:</span>
