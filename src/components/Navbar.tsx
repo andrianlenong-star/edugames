@@ -42,8 +42,6 @@ export const Navbar: React.FC<Props> = ({
   onToggleSound,
   timerEnabled = true,
   onToggleTimer,
-  playerProfile,
-  onOpenProfile,
   onHomeClick,
   onOpenGooglePub,
   language,
@@ -253,32 +251,6 @@ export const Navbar: React.FC<Props> = ({
             title={soundEnabled ? t.soundOnTitle : t.soundOffTitle}
           >
             {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-          </button>
-
-          {/* Profile Button */}
-          <button
-            type="button"
-            onClick={() => {
-              sounds.playClick();
-              onOpenProfile();
-            }}
-            className={`flex items-center gap-2 p-1.5 pr-2.5 sm:pr-3 rounded-2xl border transition-all cursor-pointer select-none ${
-              isLight
-                ? 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
-                : 'bg-slate-800 hover:bg-slate-750 border-slate-700 text-white'
-            }`}
-          >
-            <div className="w-7 h-7 rounded-xl bg-indigo-600 flex items-center justify-center text-sm shadow text-white">
-              {playerProfile.avatar}
-            </div>
-            <div className="text-left hidden lg:block">
-              <span className="text-xs font-bold block leading-none">
-                {playerProfile.name}
-              </span>
-              <span className="text-[10px] text-amber-500 dark:text-amber-400 font-extrabold">
-                Lvl {playerProfile.level} • {playerProfile.coins} 🪙
-              </span>
-            </div>
           </button>
         </div>
       </div>

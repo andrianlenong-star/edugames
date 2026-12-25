@@ -280,22 +280,11 @@ export const BankSoalExplorer: React.FC<Props> = ({
   return (
     <div className="w-full max-w-7xl mx-auto py-4 px-3 sm:px-6 space-y-6">
       {/* Hero Banner */}
-      <div className="relative overflow-hidden bg-gradient-to-r from-indigo-950 via-slate-900 to-slate-900 border-2 border-indigo-500/30 rounded-3xl p-6 md:p-10 shadow-2xl">
-        <div className="max-w-2xl space-y-3 relative z-10">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-black uppercase bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Platform Bank Soal & Game Edukasi Interaktif</span>
-          </div>
-
+      <div className="relative overflow-hidden bg-gradient-to-r from-indigo-950 via-slate-900 to-slate-900 border-2 border-indigo-500/30 rounded-3xl p-6 md:p-10 shadow-2xl flex flex-col md:flex-row items-center justify-between gap-6">
+        <div className="max-w-2xl space-y-3 relative z-10 flex-1">
           <h1 className="text-3xl md:text-5xl font-black text-white leading-tight">
             Belajar Jadi Petualangan Seru di <span className="bg-gradient-to-r from-amber-400 via-rose-400 to-cyan-300 bg-clip-text text-transparent">EduZone</span>
           </h1>
-
-          <p className="text-slate-300 text-sm md:text-base leading-relaxed">
-            Mainkan ratusan soal kurikulum Indonesia dalam format <strong>Pilihan Ganda</strong>,{' '}
-            <strong>Benar/Salah</strong>, <strong>Isian Singkat</strong>, dan{' '}
-            <strong>Menjodohkan Pasangan</strong> dengan audio efek & grafis dinamis.
-          </p>
 
           <div className="pt-2 flex flex-wrap items-center gap-3">
             <button
@@ -337,6 +326,18 @@ export const BankSoalExplorer: React.FC<Props> = ({
                 </span>
               )}
             </button>
+          </div>
+        </div>
+
+        {/* Hero Right Logo */}
+        <div className="relative z-10 shrink-0">
+          <div className="relative w-36 h-36 sm:w-44 sm:h-44 md:w-52 md:h-52 group">
+            <div className="absolute -inset-2 bg-gradient-to-tr from-cyan-500/50 via-purple-500/50 to-amber-400/50 rounded-3xl blur-xl opacity-75 group-hover:opacity-100 transition-opacity duration-300" />
+            <img
+              src="/assets/aistudio/Logo_EduZone_6696d678.png"
+              alt="Logo EduZone"
+              className="relative w-full h-full rounded-3xl object-cover shadow-2xl ring-1 ring-white/20"
+            />
           </div>
         </div>
 

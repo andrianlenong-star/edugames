@@ -750,18 +750,81 @@ export function parseQuestionsFromRawText(
     '$1\n'
   );
 
-  // 5. Ensure uppercase inline options A-E have clear preceding newlines (do NOT split lowercase abbreviations like "a.l.", "s.d.", "(a)")
-  text = text.replace(
-    /([^\n\r])[ \t]+(?=(?:\*?[A-E][\.\)]|\*?\[[A-E]\]|\*?\([A-E]\))[ \t]+[^\n\r])/g,
-    (match, prevChar, offset, full) => {
-      // Only break when preceded by sentence/option boundary or multi-space, keeping "Vitamin A. ..." mid-sentence intact if possible
-      const before = full.slice(Math.max(0, offset - 35), offset + 1);
-      if (/(?:Vitamin|Huruf|Golongan|Kelas|Blok|Tipe|Bagian|Poin|Opsi|Pilihan|Ruang|Kelompok|Grup)\s*$/i.test(before)) {
-        return match;
-      }
-      return `${prevChar}\n`;
-    }
-  );
+  // 5. Ensure inline/2-column options A-E (uppercase, plus unambiguous lowercase paren/bracket or multi-space dot markers) have clear preceding newlines.
+  // Preserves Indonesian abbreviations like "a.l.", "s.d.", "d.a." and prose like "Vitamin A".
+  const NON_OPTION_PREFIX_RE =
+    /(?:Vitamin|Huruf|Golongan|Kelas|Blok|Tipe|Bagian|Poin|Opsi|Pilihan|Ruang|Kelompok|Grup|Tabel|Gambar|Lampiran|Seksi|Bab|Subbab|Halaman)\s*$/i;
+  const LOWER_ABBREV_PREFIX_RE = /(?:^|[\s(])[a-z]\.\s*$/i;
+
+  const isLineStartingWithOption = (lineStr: string): boolean =>
+    /^[ \t]*\*?(?:[A-Ea-e][\.\)]|\([A-Ea-e]\)|\[[A-Ea-e]\])[ \t]+/.test(lineStr);
+
+  // Split line-by-line so we know whether the line itself starts with an option marker (safer for trailing commas & sequential lowercase options).
+  text = text
+    .split('\n')
+    .map((rawLine) => {
+      const lineStartsOpt = isLineStartingWithOption(rawLine);
+
+      // 5a. Uppercase A-E (., ), [], ()) and lowercase unambiguous a-e (), [], ())
+      let updated = rawLine.replace(
+        /([^\n\r])[ \t]+(?=(?:\*?[A-E][\.\)]|\*?[a-e]\)|\*?\[[A-Ea-e]\]|\*?\([A-Ea-e]\))[ \t]+[^\n\r])/g,
+        (match, prevChar, offset, full) => {
+          const before = full.slice(Math.max(0, offset - 35), offset + 1);
+          const rest = full.slice(offset + match.length);
+          if (NON_OPTION_PREFIX_RE.test(before)) return match;
+          // Guard against "s. d. " / "a. n. "
+          if (LOWER_ABBREV_PREFIX_RE.test(before)) return match;
+          // Avoid splitting standalone math/list phrases like "(a) dan (b)" or "antara (a)"
+          if (
+            /^\([a-e]\)[ \t]+(?:dan|atau|serta)\b/i.test(rest) ||
+            (/(?:^|\s)(?:dan|atau|serta|antara|maupun|hingga|sampai|dengan|dari|ke|pada|untuk)$/i.test(before) &&
+              /^\([a-e]\)/i.test(rest))
+          ) {
+            return match;
+          }
+          // When splitting inside an option line on a comma delimiter (e.g. "struktur, b) Untuk..."), trim the separator comma
+          if (lineStartsOpt && prevChar === ',') {
+            return '\n';
+          }
+          return `${prevChar}\n`;
+        }
+      );
+
+      // 5b. Comma-adjacent inline lowercase/uppercase paren/bracket options without space (e.g. "struktur,b) Untuk...")
+      updated = updated.replace(
+        /([,;])[ \t]*(?=(?:\*?[a-e]\)|\*?\[[A-Ea-e]\]|\*?\([A-Ea-e]\))[ \t]+[^\n\r])/g,
+        (match, prevChar, offset, full) => {
+          const before = full.slice(Math.max(0, offset - 35), offset + 1);
+          if (NON_OPTION_PREFIX_RE.test(before)) return match;
+          if (lineStartsOpt && prevChar === ',') {
+            return '\n';
+          }
+          return `${prevChar}\n`;
+        }
+      );
+
+      // 5c. Lowercase dot options (a. ...   b. ...) separated by tabs or 2+ spaces (typical Word/PDF 2-column extraction)
+      updated = updated
+        .split('\n')
+        .map((subLine) =>
+          subLine.replace(
+            /([^\n\r])(?:[ \t]{2,}|\t+)(?=\*?[a-e]\.[ \t]+(?!\w\.)[^\n\r])/g,
+            (match, prevChar, offset, full) => {
+              const before = full.slice(Math.max(0, offset - 35), offset + 1);
+              if (NON_OPTION_PREFIX_RE.test(before)) return match;
+              if (LOWER_ABBREV_PREFIX_RE.test(before)) return match;
+              if (lineStartsOpt && prevChar === ',') {
+                return '\n';
+              }
+              return `${prevChar}\n`;
+            }
+          )
+        )
+        .join('\n');
+
+      return updated;
+    })
+    .join('\n');
 
   // 6. Ensure explicit metadata keywords WITH colon/equals have newlines (do NOT break Indonesian sentences containing "jawaban", "kunci", "petunjuk", "penjelasan"!)
   text = text.replace(
@@ -995,41 +1058,74 @@ export function parseQuestionsFromRawText(
         continue;
       }
 
-      // 4a. Check inline multiple options on the same line FIRST (e.g. "A. Opsi 1  B. Opsi 2  C. Opsi 3  D. Opsi 4")
+      // Helper to clean individual option text & detect inline answer marker
+      const parseOptionSegment = (rawMarkerStar: string, rawText: string) => {
+        const cleanedRaw = rawText.trim();
+        const isMarked =
+          rawMarkerStar === '*' || cleanedRaw.endsWith('*') || /\(benar\)$/i.test(cleanedRaw);
+        const text = cleanedRaw
+          .replace(/\*$/, '')
+          .replace(/\(benar\)$/i, '')
+          .trim();
+        return { text, isMarked };
+      };
+
+      // 4a. Check inline multiple options on the same line FIRST
+      // Supports uppercase A-E (., ), :, [], ()), lowercase unambiguous a-e (), [], ()), and multi-space/sequential lowercase dot a-e.
       const inlineOptRegex = new RegExp(
-        '(?:^|\\s)(\\*?)[ \\t]*(?:([A-E])[\\.\\)\\:]|\\[([A-E])\\]|\\(([A-E])\\))[ \\t]+([^\\n\\r]+?)(?=(?:[ \\t]+\\*?[ \\t]*(?:[A-E][\\.\\)\\:]|\\[[A-E]\\]|\\([A-E]\\))[ \\t]+|[ \\t]+(?:Kunci|Jawaban|Pembahasan|Petunjuk)[ \\t]*[:=]|$))',
+        '(?:^|\\s)(\\*?)[ \\t]*(?:([A-E])[\\.\\)\\:]|([a-e])[\\)\\:]|\\[([A-Ea-e])\\]|\\(([A-Ea-e])\\)|([a-e])\\.(?=\\s+(?!\\w\\.)))[ \\t]+([^\\n\\r]+?)(?=(?:[ \\t]+\\*?[ \\t]*(?:[A-E][\\.\\)\\:]|[a-e][\\)\\:]|\\[[A-Ea-e]\\]|\\([A-Ea-e]\\)|[a-e]\\.(?=\\s+(?!\\w\\.)))[ \\t]+|[ \\t]+(?:Kunci|Jawaban|Pembahasan|Petunjuk)[ \\t]*[:=]|$))',
         'g'
       );
       const matches: RegExpExecArray[] = [];
       let m: RegExpExecArray | null;
       while ((m = inlineOptRegex.exec(line)) !== null) {
+        const mIdx = m.index ?? 0;
+        const beforeMatch = line.slice(Math.max(0, mIdx - 35), mIdx + 1);
+        if (NON_OPTION_PREFIX_RE.test(beforeMatch)) continue;
+        if (LOWER_ABBREV_PREFIX_RE.test(beforeMatch)) continue;
+        if (
+          m[5] &&
+          /[a-e]/.test(m[5]) &&
+          (/^(?:dan|atau|serta)\b/i.test(m[7].trim()) ||
+            /(?:^|\s)(?:dan|atau|serta|antara|maupun|hingga|sampai|dengan|dari|ke|pada|untuk)\s*$/i.test(beforeMatch))
+        ) {
+          continue;
+        }
         matches.push(m);
       }
 
       if (matches.length >= 2) {
-        // Preserve any question text appearing before the first inline option marker
-        const firstIdx = matches[0].index ?? 0;
-        const prefix = line.slice(0, firstIdx).trim();
-        if (prefix && !questionText) {
-          questionText = prefix
-            .replace(
-              /^(?:(?:Soal|Pertanyaan|No\.?|Nomor|Butir)\s*(?:ke-?\d+|\d+)\s*[\.\:\)]?\s*|^\d{1,3}[\.\)\:]\s+|^\d{1,3}\s+[-]\s+|^\(\d{1,3}\)\s+|^\[\d{1,3}\]\s+)/i,
-              ''
-            )
-            .trim();
+        // Verify lowercase dot-only matches actually advance sequentially so prose isn't falsely split
+        const extractedLetters = matches.map((item) =>
+          (item[2] || item[3] || item[4] || item[5] || item[6]).toUpperCase()
+        );
+        const hasSequentialLetters = extractedLetters.every((l, idx) =>
+          idx === 0 ? true : l.charCodeAt(0) > extractedLetters[idx - 1].charCodeAt(0)
+        );
+        const usesOnlyLowercaseDot = matches.every((item) => Boolean(item[6]));
+
+        if (!usesOnlyLowercaseDot || hasSequentialLetters) {
+          // Preserve any question text appearing before the first inline option marker
+          const firstIdx = matches[0].index ?? 0;
+          const prefix = line.slice(0, firstIdx).trim();
+          if (prefix && !questionText) {
+            questionText = prefix
+              .replace(
+                /^(?:(?:Soal|Pertanyaan|No\.?|Nomor|Butir)\s*(?:ke-?\d+|\d+)\s*[\.\:\)]?\s*|^\d{1,3}[\.\)\:]\s+|^\d{1,3}\s+[-]\s+|^\(\d{1,3}\)\s+|^\[\d{1,3}\]\s+)/i,
+                ''
+              )
+              .trim();
+          }
+          matches.forEach((item, idx) => {
+            const letter = extractedLetters[idx];
+            const rawSegment =
+              idx < matches.length - 1 ? item[7].replace(/,\s*$/, '') : item[7];
+            const { text: optText, isMarked } = parseOptionSegment(item[1], rawSegment);
+            rawOptions.push({ letter, text: optText, isMarkedCorrect: isMarked });
+          });
+          lastField = 'option';
+          continue;
         }
-        matches.forEach((item) => {
-          const isMarked =
-            item[1] === '*' || item[5].endsWith('*') || /\(benar\)$/i.test(item[5]);
-          const letter = (item[2] || item[3] || item[4]).toUpperCase();
-          const optText = item[5]
-            .replace(/\*$/, '')
-            .replace(/\(benar\)$/i, '')
-            .trim();
-          rawOptions.push({ letter, text: optText, isMarkedCorrect: isMarked });
-        });
-        lastField = 'option';
-        continue;
       }
 
       // 4b. Single option line: e.g. "A. Opsi", "a) Opsi", "*C. Opsi", "(A) Opsi", "[A] Opsi"
@@ -1037,26 +1133,76 @@ export function parseQuestionsFromRawText(
         /^(\*?)[ \t]*(?:([A-Ea-e])[\.\)\:]|\[([A-Ea-e])\]|\(([A-Ea-e])\))[ \t]+(.+)$/
       );
       if (singleOptMatch) {
-        const isMarked =
-          singleOptMatch[1] === '*' ||
-          singleOptMatch[5].endsWith('*') ||
-          /\(benar\)$/i.test(singleOptMatch[5]);
-        const letter = (
-          singleOptMatch[2] ||
-          singleOptMatch[3] ||
-          singleOptMatch[4]
-        ).toUpperCase();
-        const optText = singleOptMatch[5]
-          .replace(/\*$/, '')
-          .replace(/\(benar\)$/i, '')
-          .trim();
+        const rawLetter = singleOptMatch[2] || singleOptMatch[3] || singleOptMatch[4] || '';
+        const letter = rawLetter.toUpperCase();
         // Avoid treating lowercase "a. ..." continuation inside a question when no uppercase A exists unless line really starts with A/a
         const isPlausibleOption =
-          rawOptions.length > 0 ||
-          letter === 'A' ||
-          /[A-E]/.test(singleOptMatch[2] || singleOptMatch[3] || singleOptMatch[4] || '');
+          rawOptions.length > 0 || letter === 'A' || /[A-E]/.test(rawLetter);
+
         if (isPlausibleOption) {
-          rawOptions.push({ letter, text: optText, isMarkedCorrect: isMarked });
+          // Safeguard: split any remaining sequential inline option marker still embedded inside singleOptMatch[5]
+          // (e.g. "Penting untuk memahami tujuan, struktur, b) Untuk mengetahui cara..." or "a. satu b. dua")
+          const segText = singleOptMatch[5];
+          const embeddedSplitRe =
+            /(?:([,;])[ \t]*|[ \t]+)(\*?)(?:([A-E])[\.\)\:]|([a-e])[\)\:]|\[([A-Ea-e])\]|\(([A-Ea-e])\)|([a-e])\.(?=\s+(?!\w\.)))[ \t]+/g;
+          const splitPoints: {
+            index: number;
+            end: number;
+            letter: string;
+            star: string;
+            isCommaSep: boolean;
+          }[] = [];
+          let expectedMinCode = letter.charCodeAt(0) + 1;
+          let sm: RegExpExecArray | null;
+          while ((sm = embeddedSplitRe.exec(segText)) !== null) {
+            const candidateLetter = (
+              sm[3] || sm[4] || sm[5] || sm[6] || sm[7]
+            ).toUpperCase();
+            const candCode = candidateLetter.charCodeAt(0);
+            const beforeSeg = segText.slice(Math.max(0, sm.index - 35), sm.index + 1);
+            if (NON_OPTION_PREFIX_RE.test(beforeSeg)) continue;
+            if (LOWER_ABBREV_PREFIX_RE.test(beforeSeg)) continue;
+            // Strictly advancing option letter (e.g. A -> B -> C -> D -> E)
+            if (candCode >= expectedMinCode && candCode <= Math.min(69, expectedMinCode + 1)) {
+              splitPoints.push({
+                index: sm.index,
+                end: sm.index + sm[0].length,
+                letter: candidateLetter,
+                star: sm[2] || '',
+                isCommaSep: sm[1] === ',',
+              });
+              expectedMinCode = candCode + 1;
+            }
+          }
+
+          if (splitPoints.length > 0) {
+            let cursor = 0;
+            let curLetter = letter;
+            let curStar = singleOptMatch[1];
+            for (const sp of splitPoints) {
+              const rawChunk = segText.slice(cursor, sp.index);
+              const cleanedChunk = sp.isCommaSep ? rawChunk.replace(/,\s*$/, '') : rawChunk;
+              const { text: partText, isMarked: partMarked } = parseOptionSegment(
+                curStar,
+                cleanedChunk
+              );
+              rawOptions.push({ letter: curLetter, text: partText, isMarkedCorrect: partMarked });
+              curLetter = sp.letter;
+              curStar = sp.star;
+              cursor = sp.end;
+            }
+            const { text: tailText, isMarked: tailMarked } = parseOptionSegment(
+              curStar,
+              segText.slice(cursor)
+            );
+            rawOptions.push({ letter: curLetter, text: tailText, isMarkedCorrect: tailMarked });
+          } else {
+            const { text: optText, isMarked } = parseOptionSegment(
+              singleOptMatch[1],
+              segText
+            );
+            rawOptions.push({ letter, text: optText, isMarkedCorrect: isMarked });
+          }
           lastField = 'option';
           continue;
         }
