@@ -9,7 +9,6 @@ import {
   RefreshCw,
   FileText,
   CheckCircle2,
-  AlertTriangle,
   Cloud,
   HardDrive,
   Copy,
@@ -186,19 +185,6 @@ export const ImportExportModal: React.FC<Props> = ({
         {/* TAB 1: SYNC TO SERVER / PUBLISH EXPLANATION */}
         {activeTab === 'sync' && (
           <div className="space-y-4">
-            <div className="p-4 rounded-2xl bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200 space-y-2">
-              <div className="flex items-center gap-2 font-bold text-amber-300">
-                <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
-                <span>Mengapa Kuis Tidak Otomatis Muncul di Link Publish?</span>
-              </div>
-              <p className="leading-relaxed">
-                Di lingkungan aplikasi web, data kuis yang baru saja dibuat di mode editor tersimpan di memori browser lokal (*Local Storage*) pada alamat Dev. Ketika Anda menyalin atau membuka alamat <strong>Publish</strong>, browser menganggapnya sebagai domain berbeda (*cross-origin*) sehingga memori lokalnya terpisah.
-              </p>
-              <p className="leading-relaxed text-amber-100 font-semibold">
-                Solusinya: Klik tombol di bawah untuk menyinkronkan kuis buatan Anda ke server permanen agar otomatis terbaca di link Publish, atau bagikan langsung menggunakan tombol <strong>"Bagikan Game"</strong> di setiap kartu kuis!
-              </p>
-            </div>
-
             <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-indigo-900/60 border border-indigo-500/30 flex items-center justify-center text-indigo-400">

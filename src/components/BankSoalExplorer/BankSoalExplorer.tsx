@@ -1070,16 +1070,26 @@ export const BankSoalExplorer: React.FC<Props> = ({
 
       {/* GAME MODE SELECTION MODAL */}
       {activeModalQuiz && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-slate-900 border-2 border-indigo-500/50 rounded-3xl p-6 md:p-8 max-w-xl w-full space-y-6 shadow-2xl relative">
-            <div>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setActiveModalQuiz(null);
+          }}
+        >
+          <div className="bg-slate-900 border-2 border-indigo-500/50 rounded-3xl max-w-xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl relative">
+            {/* Fixed Header */}
+            <div className="shrink-0 px-5 sm:px-7 pt-5 pb-3 border-b border-slate-800">
               <span className="text-xs font-extrabold uppercase text-indigo-400 tracking-wider">
                 Pilih Mode Game Edukasi
               </span>
-              <h3 className="text-xl md:text-2xl font-black text-white mt-1">
+              <h3 className="text-lg sm:text-xl md:text-2xl font-black text-white mt-0.5 leading-snug">
                 {activeModalQuiz.title}
               </h3>
-              <div className="mt-2 p-3 rounded-xl bg-slate-800/80 border border-slate-700/80 text-xs space-y-1">
+            </div>
+
+            {/* Scrollable Content */}
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-7 py-4 space-y-4">
+              <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-700/80 text-xs space-y-1">
                 <div className="font-extrabold text-indigo-300">
                   📋 {getQuizQuestionBreakdown(activeModalQuiz).detailedText}
                 </div>
@@ -1087,170 +1097,171 @@ export const BankSoalExplorer: React.FC<Props> = ({
                   Estimasi pengerjaan ~{getQuizQuestionBreakdown(activeModalQuiz).estimatedMinutes} menit • {activeModalQuiz.targetClass || activeModalQuiz.grade}
                 </div>
               </div>
-            </div>
 
-            {/* Timer Setting Option Card */}
-            {onToggleTimer && (
-              <div className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-inner">
-                <div className="flex items-center gap-3">
-                  <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+              {/* Timer Setting Option Card */}
+              {onToggleTimer && (
+                <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-inner">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        timerEnabled
+                          ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                          : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                      }`}
+                    >
+                      {timerEnabled ? <Timer className="w-5 h-5" /> : <TimerOff className="w-5 h-5" />}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-black text-white flex flex-wrap items-center gap-1.5">
+                        <span>Batas Waktu Soal</span>
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-md font-extrabold uppercase ${
+                            timerEnabled
+                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                              : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          }`}
+                        >
+                          {timerEnabled ? 'Aktif (25 detik)' : 'Nonaktif (Bebas Waktu)'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {timerEnabled
+                          ? 'Timer 25 detik per soal. Klik tombol di kanan jika ingin santai.'
+                          : 'Bebas waktu tanpa batas detik untuk belajar dengan rileks.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      onToggleTimer();
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer border shrink-0 ${
                       timerEnabled
-                        ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                        : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                        ? 'bg-slate-700 hover:bg-slate-600 text-rose-300 border-rose-500/30'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400 shadow-md'
                     }`}
                   >
-                    {timerEnabled ? <Timer className="w-5 h-5" /> : <TimerOff className="w-5 h-5" />}
-                  </div>
-                  <div>
-                    <div className="text-xs font-black text-white flex items-center gap-1.5">
-                      <span>Batas Waktu Soal</span>
-                      <span
-                        className={`text-[10px] px-2 py-0.5 rounded-md font-extrabold uppercase ${
-                          timerEnabled
-                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                            : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                        }`}
-                      >
-                        {timerEnabled ? 'Aktif (25 detik)' : 'Nonaktif (Bebas Waktu)'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      {timerEnabled
-                        ? 'Timer 25 detik per soal. Klik tombol di kanan jika ingin santai.'
-                        : 'Bebas waktu tanpa batas detik untuk belajar dengan rileks.'}
-                    </p>
-                  </div>
+                    {timerEnabled ? 'Matikan Timer' : 'Aktifkan Timer'}
+                  </button>
                 </div>
+              )}
 
+              {/* Game Modes Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* 1. Kuis Kilat */}
                 <button
                   type="button"
-                  onClick={() => {
-                    sounds.playClick();
-                    onToggleTimer();
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer border ${
-                    timerEnabled
-                      ? 'bg-slate-700 hover:bg-slate-600 text-rose-300 border-rose-500/30'
-                      : 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400 shadow-md'
-                  }`}
+                  onClick={() => launchMode('kuis-kilat')}
+                  className="btn-3d p-4 rounded-2xl bg-gradient-to-br from-indigo-900/60 to-indigo-950 border border-indigo-500/40 hover:border-indigo-400 text-left cursor-pointer group"
                 >
-                  {timerEnabled ? 'Matikan Timer' : 'Aktifkan Timer'}
+                  <div className="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center text-white mb-2 shadow-md">
+                    <Zap className="w-5 h-5 fill-current" />
+                  </div>
+                  <h4 className="font-extrabold text-white text-sm">Kuis Kilat Interaktif</h4>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Dukung 4 format soal, timer, streak, & power-up seru.
+                  </p>
+                </button>
+
+                {/* 2. Kartu Cocok */}
+                <button
+                  type="button"
+                  onClick={() => launchMode('kartu-cocok')}
+                  className="btn-3d p-4 rounded-2xl bg-gradient-to-br from-cyan-900/60 to-cyan-950 border border-cyan-500/40 hover:border-cyan-400 text-left cursor-pointer group"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-cyan-600 flex items-center justify-center text-white mb-2 shadow-md">
+                    <Grid className="w-5 h-5" />
+                  </div>
+                  <h4 className="font-extrabold text-white text-sm">Kartu Cocok & Memori</h4>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Cocokkan pasangan istilah, rumus, dan definisi.
+                  </p>
+                </button>
+
+                {/* 3. Labirin Kata */}
+                <button
+                  type="button"
+                  onClick={() => launchMode('labirin-kata')}
+                  className="btn-3d p-4 rounded-2xl bg-gradient-to-br from-emerald-900/60 to-emerald-950 border border-emerald-500/40 hover:border-emerald-400 text-left cursor-pointer group"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center text-white mb-2 shadow-md">
+                    <BookOpen className="w-5 h-5" />
+                  </div>
+                  <h4 className="font-extrabold text-white text-sm">Labirin & Susun Kata</h4>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Anagram huruf berantakan berdasarkan petunjuk soal.
+                  </p>
+                </button>
+
+                {/* 4. Roda Putar */}
+                <button
+                  type="button"
+                  onClick={() => launchMode('roda-putar')}
+                  className="btn-3d p-4 rounded-2xl bg-gradient-to-br from-amber-900/60 to-amber-950 border border-amber-500/40 hover:border-amber-400 text-left cursor-pointer group"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-amber-600 flex items-center justify-center text-white mb-2 shadow-md">
+                    <RotateCcw className="w-5 h-5" />
+                  </div>
+                  <h4 className="font-extrabold text-white text-sm">Roda Putar Soal</h4>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Putar roda keberuntungan untuk tantangan & double XP.
+                  </p>
+                </button>
+
+                {/* 5. Duel 2 Pemain */}
+                <button
+                  type="button"
+                  onClick={() => launchMode('duel-teman')}
+                  className="btn-3d p-4 rounded-2xl bg-gradient-to-br from-rose-900/60 to-rose-950 border border-rose-500/40 hover:border-rose-400 text-left cursor-pointer group"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-rose-600 flex items-center justify-center text-white shadow-md shrink-0">
+                      <Swords className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h4 className="font-extrabold text-white text-sm">Duel 2 Pemain</h4>
+                      <p className="text-[11px] text-slate-400">
+                        Tanding adu cepat di satu layar (Pemain 1 vs Pemain 2).
+                      </p>
+                    </div>
+                  </div>
+                </button>
+
+                {/* 6. Cetak Lembar Kerja & Simpan File PDF */}
+                <button
+                  type="button"
+                  onClick={() => launchMode('cetak-lks')}
+                  className="btn-3d p-4 rounded-2xl bg-gradient-to-br from-indigo-950 via-slate-900 to-indigo-950 border border-emerald-500/40 hover:border-emerald-400 text-left cursor-pointer group"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center text-white shadow-md shrink-0">
+                      <Printer className="w-5 h-5" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h4 className="font-extrabold text-white text-sm leading-tight">Cetak & Unduh File PDF</h4>
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
+                          PDF / Word
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Simpan file PDF lembar soal atau cetak langsung ke kertas A4.
+                      </p>
+                    </div>
+                  </div>
                 </button>
               </div>
-            )}
-
-            {/* Game Modes Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* 1. Kuis Kilat */}
-              <button
-                type="button"
-                onClick={() => launchMode('kuis-kilat')}
-                className="btn-3d p-4 rounded-2xl bg-gradient-to-br from-indigo-900/60 to-indigo-950 border border-indigo-500/40 hover:border-indigo-400 text-left cursor-pointer group"
-              >
-                <div className="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center text-white mb-2 shadow-md">
-                  <Zap className="w-5 h-5 fill-current" />
-                </div>
-                <h4 className="font-extrabold text-white text-sm">Kuis Kilat Interaktif</h4>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Dukung 4 format soal, timer, streak, & power-up seru.
-                </p>
-              </button>
-
-              {/* 2. Kartu Cocok */}
-              <button
-                type="button"
-                onClick={() => launchMode('kartu-cocok')}
-                className="btn-3d p-4 rounded-2xl bg-gradient-to-br from-cyan-900/60 to-cyan-950 border border-cyan-500/40 hover:border-cyan-400 text-left cursor-pointer group"
-              >
-                <div className="w-10 h-10 rounded-xl bg-cyan-600 flex items-center justify-center text-white mb-2 shadow-md">
-                  <Grid className="w-5 h-5" />
-                </div>
-                <h4 className="font-extrabold text-white text-sm">Kartu Cocok & Memori</h4>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Cocokkan pasangan istilah, rumus, dan definisi.
-                </p>
-              </button>
-
-              {/* 3. Labirin Kata */}
-              <button
-                type="button"
-                onClick={() => launchMode('labirin-kata')}
-                className="btn-3d p-4 rounded-2xl bg-gradient-to-br from-emerald-900/60 to-emerald-950 border border-emerald-500/40 hover:border-emerald-400 text-left cursor-pointer group"
-              >
-                <div className="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center text-white mb-2 shadow-md">
-                  <BookOpen className="w-5 h-5" />
-                </div>
-                <h4 className="font-extrabold text-white text-sm">Labirin & Susun Kata</h4>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Anagram huruf berantakan berdasarkan petunjuk soal.
-                </p>
-              </button>
-
-              {/* 4. Roda Putar */}
-              <button
-                type="button"
-                onClick={() => launchMode('roda-putar')}
-                className="btn-3d p-4 rounded-2xl bg-gradient-to-br from-amber-900/60 to-amber-950 border border-amber-500/40 hover:border-amber-400 text-left cursor-pointer group"
-              >
-                <div className="w-10 h-10 rounded-xl bg-amber-600 flex items-center justify-center text-white mb-2 shadow-md">
-                  <RotateCcw className="w-5 h-5" />
-                </div>
-                <h4 className="font-extrabold text-white text-sm">Roda Putar Soal</h4>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Putar roda keberuntungan untuk tantangan & double XP.
-                </p>
-              </button>
-
-              {/* 5. Duel 2 Pemain */}
-              <button
-                type="button"
-                onClick={() => launchMode('duel-teman')}
-                className="btn-3d p-4 rounded-2xl bg-gradient-to-br from-rose-900/60 to-rose-950 border border-rose-500/40 hover:border-rose-400 text-left cursor-pointer group"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-rose-600 flex items-center justify-center text-white shadow-md shrink-0">
-                    <Swords className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="font-extrabold text-white text-sm">Duel 2 Pemain</h4>
-                    <p className="text-[11px] text-slate-400">
-                      Tanding adu cepat di satu layar (Pemain 1 vs Pemain 2).
-                    </p>
-                  </div>
-                </div>
-              </button>
-
-              {/* 6. Cetak Lembar Kerja & Simpan File PDF */}
-              <button
-                type="button"
-                onClick={() => launchMode('cetak-lks')}
-                className="btn-3d p-4 rounded-2xl bg-gradient-to-br from-indigo-950 via-slate-900 to-indigo-950 border border-emerald-500/40 hover:border-emerald-400 text-left cursor-pointer group"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center text-white shadow-md shrink-0">
-                    <Printer className="w-5 h-5" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <h4 className="font-extrabold text-white text-sm truncate">Cetak & Unduh File PDF</h4>
-                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
-                        PDF / Word
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-400">
-                      Simpan file PDF lembar soal atau cetak langsung ke kertas A4.
-                    </p>
-                  </div>
-                </div>
-              </button>
             </div>
 
-            <div className="pt-2 flex justify-end">
+            {/* Sticky Footer */}
+            <div className="shrink-0 px-5 sm:px-7 py-3.5 border-t border-slate-800 bg-slate-900 flex justify-end">
               <button
                 type="button"
                 onClick={() => setActiveModalQuiz(null)}
-                className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs cursor-pointer border border-slate-700 transition-colors"
               >
                 Tutup
               </button>
