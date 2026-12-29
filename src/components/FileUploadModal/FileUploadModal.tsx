@@ -473,6 +473,7 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
               {/* Questions List Preview & Editing */}
               {(() => {
                 const mcCount = previewQuestions.filter((q) => q.type === 'multiple_choice').length;
+                const cmcCount = previewQuestions.filter((q) => q.type === 'complex_multiple_choice').length;
                 const tfCount = previewQuestions.filter((q) => q.type === 'true_false').length;
                 const fillCount = previewQuestions.filter((q) => q.type === 'fill_blank').length;
                 const matchCount = previewQuestions.filter((q) => q.type === 'matching').length;
@@ -529,6 +530,20 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                         >
                           Pilihan Ganda ({mcCount})
                         </button>
+
+                        {cmcCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTypeFilter('complex_multiple_choice')}
+                            className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                              selectedTypeFilter === 'complex_multiple_choice'
+                                ? 'bg-cyan-600 text-white shadow-sm'
+                                : 'bg-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            PG Kompleks ({cmcCount})
+                          </button>
+                        )}
 
                         <button
                           type="button"
@@ -595,6 +610,8 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                     className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${
                                       q.type === 'multiple_choice'
                                         ? 'bg-blue-500/20 text-blue-300 border-blue-500/40'
+                                        : q.type === 'complex_multiple_choice'
+                                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
                                         : q.type === 'true_false'
                                         ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                                         : q.type === 'fill_blank'
@@ -604,6 +621,8 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                   >
                                     {q.type === 'multiple_choice'
                                       ? 'Pilihan Ganda'
+                                      : q.type === 'complex_multiple_choice'
+                                      ? 'PG Kompleks'
                                       : q.type === 'true_false'
                                       ? 'Benar / Salah'
                                       : q.type === 'fill_blank'
@@ -753,8 +772,8 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                 </div>
 
                                 {/* Multiple Choice Options */}
-                                {q.type === 'multiple_choice' && (() => {
-                                  const currentOpts = q.options && q.options.length >= 4 ? q.options : ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'];
+                                {(q.type === 'multiple_choice' || q.type === 'complex_multiple_choice') && (() => {
+                                  const currentOpts = q.options && q.options.length >= 2 ? q.options : ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'];
                                   const effectiveIdx = resolveMultipleChoiceCorrectIndex({
                                     options: currentOpts,
                                     correctIndex: q.correctIndex,

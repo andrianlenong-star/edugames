@@ -290,16 +290,24 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
     const headerRow = (rawRows[headerRowIdx] || []).map((c: any) => cleanStr(c));
     const dataRows: any[] = [];
 
+    const headerKeys: string[] = [];
+    const seenHeaderCounts = new Map<string, number>();
+    headerRow.forEach((colName, cIdx) => {
+      const baseKey = colName || `Col_${cIdx}`;
+      const count = (seenHeaderCounts.get(baseKey.toLowerCase()) || 0) + 1;
+      seenHeaderCounts.set(baseKey.toLowerCase(), count);
+      headerKeys.push(count === 1 ? baseKey : `${baseKey}_${count}`);
+    });
+
     for (let r = headerRowIdx + 1; r < rawRows.length; r++) {
       const rowArr = rawRows[r];
       if (!rowArr || rowArr.length === 0) continue;
       const rowObj: Record<string, string> = {};
       let hasAnyData = false;
 
-      headerRow.forEach((colName, cIdx) => {
+      headerKeys.forEach((keyName, cIdx) => {
         const val = cleanStr(rowArr[cIdx]);
         if (val) hasAnyData = true;
-        const keyName = colName || `Col_${cIdx}`;
         rowObj[keyName] = val;
       });
 
@@ -522,13 +530,12 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
       }
 
       // Check if key or text indicates complex multiple choice (multi-select)
+      // Match explicit multi-letter keys ONLY (e.g. "A, C", "A dan B", "A; B; D") so prose answers like "Bandung" are NOT misclassified!
       const keyLow = rawKey.toLowerCase().trim();
       const isMultiKey =
-        keyLow.includes(',') ||
-        keyLow.includes('dan') ||
-        keyLow.includes('&') ||
-        keyLow.includes(';') ||
-        (rawKey.toUpperCase().match(/[A-D]/g) || []).length > 1;
+        /^\s*[A-E](?:\s*(?:,|;|dan|&)\s*[A-E])+\s*$/i.test(rawKey.trim()) ||
+        (keyLow.includes(',') &&
+          /^(?:[a-e]\s*,\s*)+[a-e]$/i.test(keyLow.replace(/\s+/g, '')));
 
       if (
         type === 'complex_multiple_choice' ||
@@ -550,14 +557,30 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
       let acceptableAnswers: string[] | undefined = undefined;
       let matchingPairs: MatchingPair[] | undefined = undefined;
 
-      if (type === 'complex_multiple_choice') {
-        const opts = [optA, optB, optC, optD, optE].filter(Boolean);
-        while (opts.length < 4) {
-          opts.push(`Pilihan ${String.fromCharCode(65 + opts.length)}`);
+      const buildSpreadsheetOptions = (): string[] => {
+        const rawList = [optA, optB, optC, optD, optE];
+        let lastNonEmpty = -1;
+        for (let i = rawList.length - 1; i >= 0; i--) {
+          if (rawList[i]) {
+            lastNonEmpty = i;
+            break;
+          }
         }
-        options = opts.slice(0, 5);
+        if (lastNonEmpty < 0) {
+          return ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'];
+        }
+        const targetLen = Math.min(5, Math.max(4, lastNonEmpty + 1));
+        const built: string[] = [];
+        for (let i = 0; i < targetLen; i++) {
+          built.push(rawList[i] || `Pilihan ${String.fromCharCode(65 + i)}`);
+        }
+        return built;
+      };
 
-        const letters = rawKey.toUpperCase().match(/[A-E]/g) || [];
+      if (type === 'complex_multiple_choice') {
+        options = buildSpreadsheetOptions();
+
+        const letters = rawKey.toUpperCase().match(/\b[A-E]\b/g) || [];
         if (letters.length > 0) {
           correctIndices = Array.from(
             new Set(letters.map((l) => l.charCodeAt(0) - 65).filter((i) => i < options!.length))
@@ -568,11 +591,7 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
         correctIndex = correctIndices[0] || 0;
         correctAnswer = correctIndices.map((i) => options![i] || `Pilihan ${String.fromCharCode(65 + i)}`).join(', ');
       } else if (type === 'multiple_choice') {
-        const opts = [optA, optB, optC, optD, optE].filter(Boolean);
-        while (opts.length < 4) {
-          opts.push(`Pilihan ${String.fromCharCode(65 + opts.length)}`);
-        }
-        options = opts.slice(0, 5);
+        options = buildSpreadsheetOptions();
 
         const keyTrimmed = rawKey.trim();
         const keyTokenMatch = keyTrimmed.match(/^(?:opsi|pilihan|jawaban|kunci)?\s*[\(\[]?\s*([A-E])\s*[\)\.\]]?$/i);
@@ -897,7 +916,76 @@ export function parseQuestionsFromRawText(
     return null;
   };
 
-  // Detect Question Start Lines strictly (prevent "10.000", "1.500", "07:30", "12-5" from creating fake questions!)
+  // Detect primary numbering style so "(1)/(2)/(3)" markers inside reading passages NEVER split a question into fake questions!
+  const standardNumberStartCount = lines.filter((l) => {
+    const t = l.trim();
+    return (
+      /^\d{1,3}[\.\)\:]\s+\S/.test(t) ||
+      /^\d{1,3}\s+[-]\s+\S/.test(t) ||
+      /^(?:Soal|Pertanyaan|No\.?|Nomor|Butir)\s*(?:ke-?\d+|\d+)\s*[\.\:\)]?\s+/i.test(t) ||
+      /^q\s*\.?\s*\d{1,3}[\.\:\)]\s+\S/i.test(t)
+    );
+  }).length;
+  const hasStandardNumbering = standardNumberStartCount >= 1;
+
+  const extractLeadingQuestionNumber = (line: string): number | null => {
+    const t = line.trim();
+    const m =
+      t.match(/^(?:Soal|Pertanyaan|No\.?|Nomor|Butir)\s*(?:ke-?)?(\d{1,3})(?:[\.\:\)]|\s)/i) ||
+      t.match(/^q\s*\.?\s*(\d{1,3})[\.\:\)]\s+/i) ||
+      t.match(/^(\d{1,3})[\.\)\:]\s+\S/) ||
+      t.match(/^(\d{1,3})\s+[-]\s+\S/) ||
+      (!hasStandardNumbering ? t.match(/^[\(\[](\d{1,3})[\)\]]\s+\S/) : null);
+    if (!m) return null;
+    const n = parseInt(m[1], 10);
+    return !isNaN(n) && n >= 1 && n <= 300 ? n : null;
+  };
+
+  // Detect reading-passage directive headers like "Bacalah teks berikut untuk menjawab soal nomor 1-3!"
+  const parsePassageRangeHeader = (line: string): { start: number; end: number } | null => {
+    const t = line.trim();
+    if (
+      !/(?:bacalah|perhatikan|simaklah|cermati|teks|paragraf|bacaan|puisi|dialog|surat|cerita|kutipan|tabel|gambar|infografis|pantun)\b/i.test(
+        t
+      )
+    ) {
+      return null;
+    }
+    const rangeMatch = t.match(
+      /(?:soal|nomor|no\.?)\s*(\d{1,3})\s*(?:-|–|—|s\.?\s*d\.?|sampai|hingga)\s*(\d{1,3})/i
+    );
+    if (rangeMatch) {
+      const a = parseInt(rangeMatch[1], 10);
+      const b = parseInt(rangeMatch[2], 10);
+      if (!isNaN(a) && !isNaN(b) && b >= a && b - a <= 20) {
+        return { start: a, end: b };
+      }
+    }
+    return null;
+  };
+
+  const isPassageIntroLine = (line: string): boolean => {
+    const t = line.trim();
+    return (
+      /(?:^|\s)(?:bacalah|perhatikan|simaklah|cermatilah|cermati)\s+(?:teks|paragraf|bacaan|puisi|dialog|percakapan|surat|cerita|dongeng|kutipan|wacana|pantun|tabel|gambar|infografis|data|kalimat|pernyataan|penggalan|ilustrasi)\b/i.test(
+        t
+      ) && t.length <= 180
+    );
+  };
+
+  const isEmbeddedListLeadIn = (prevLine: string): boolean => {
+    const t = prevLine.trim();
+    if (!t) return false;
+    return (
+      /[:：]\s*$/.test(t) ||
+      /(?:perhatikan|bacalah|cermati|amati)\s+(?:pernyataan|kalimat|data|tabel|ciri|langkah|hal|urutan|fakta|contoh|poin)\b/i.test(
+        t
+      ) ||
+      /(?:pernyataan|kalimat|langkah|ciri|hal|poin)\s+(?:berikut|di\s+bawah)\b/i.test(t)
+    );
+  };
+
+  // Detect Question Start Lines strictly (prevent "10.000", "1.500", "07:30", "(1) Di Pulau Sumatra..." from creating fake questions!)
   const isQuestionStart = (line: string): boolean => {
     const trimmed = line.trim();
     if (!trimmed) return false;
@@ -905,8 +993,10 @@ export function parseQuestionsFromRawText(
     // Require whitespace after delimiter (e.g. "1. Soal", "1) Soal", "1: Soal", "1 - Soal")
     if (/^\d{1,3}[\.\)\:]\s+\S/.test(trimmed)) return true;
     if (/^\d{1,3}\s+[-]\s+\S/.test(trimmed)) return true;
-    if (/^\(\d{1,3}\)\s+\S/.test(trimmed)) return true;
-    if (/^\[\d{1,3}\]\s+\S/.test(trimmed)) return true;
+    if (!hasStandardNumbering) {
+      if (/^\(\d{1,3}\)\s+\S/.test(trimmed)) return true;
+      if (/^\[\d{1,3}\]\s+\S/.test(trimmed)) return true;
+    }
 
     // e.g. "No. 1 ", "Nomor 1:", "Soal 1.", "Pertanyaan 1:", "Butir 1:"
     if (/^(?:Soal|Pertanyaan|No\.?|Nomor|Butir)\s*(?:ke-?\d+|\d+)\s*[\.\:\)]?\s+/i.test(trimmed)) {
@@ -918,6 +1008,17 @@ export function parseQuestionsFromRawText(
 
     return false;
   };
+
+  const blockHasOptionsOrKey = (blockLines: string[]): boolean =>
+    blockLines.some(
+      (bl) =>
+        /^[ \t]*\*?(?:[A-E][\.\)\:]|[a-e][\)\:]|\[[A-Ea-e]\]|\([A-Ea-e]\)|[○●☐☑✓□])[ \t]+\S/.test(
+          bl
+        ) ||
+        /^(?:Kunci\s*Jawaban|Jawab(?:an)?\s*Benar|Kunci|Jawaban|Answer|Key|Jwb)[ \t]*[:=]/i.test(
+          bl
+        )
+    );
 
   // Filter out top document banners and general instructions before question 1
   const isDocumentMetadata = (line: string): boolean => {
@@ -950,64 +1051,183 @@ export function parseQuestionsFromRawText(
   const questionBlocks: RawQuestionBlock[] = [];
   let currentBlockLines: string[] = [];
   let currentSectionType: QuestionType | null = null;
+  let currentQuestionNum: number | null = null;
+  let sectionJustChanged = false;
   let hasFoundFirstQuestion = false;
+
+  // Reading passages that appear BEFORE question 1 or BETWEEN questions for a question range (e.g. "nomor 1-3")
+  let collectingPassage = false;
+  let passageLinesBuffer: string[] = [];
+  let passageTargetRange: { start: number; end: number } | null = null;
+  const rangedPassages: { start: number; end: number; text: string }[] = [];
+  let preFirstQuestionPassage: string[] = [];
+
+  const flushPassageBuffer = () => {
+    if (passageLinesBuffer.length === 0) return;
+    const joined = passageLinesBuffer.join('\n').trim();
+    if (!joined) {
+      passageLinesBuffer = [];
+      collectingPassage = false;
+      passageTargetRange = null;
+      return;
+    }
+    if (passageTargetRange) {
+      rangedPassages.push({ ...passageTargetRange, text: joined });
+    } else if (!hasFoundFirstQuestion) {
+      preFirstQuestionPassage.push(joined);
+    } else {
+      // Attach orphaned inter-question passage to the next question
+      rangedPassages.push({
+        start: (currentQuestionNum ?? questionBlocks.length) + 1,
+        end: (currentQuestionNum ?? questionBlocks.length) + 1,
+        text: joined,
+      });
+    }
+    passageLinesBuffer = [];
+    collectingPassage = false;
+    passageTargetRange = null;
+  };
 
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed) continue;
 
-    // Check if this line is a Section Header
+    // 1. Check if this line is a Section Header
     const sectionType = isSectionHeader(trimmed);
     if (sectionType) {
+      flushPassageBuffer();
       if (currentBlockLines.length > 0) {
         questionBlocks.push({
+          questionNumber: currentQuestionNum ?? undefined,
           sectionType: currentSectionType,
           rawLines: currentBlockLines,
         });
         currentBlockLines = [];
       }
       currentSectionType = sectionType;
+      currentQuestionNum = null;
+      sectionJustChanged = true;
       continue;
     }
 
-    // Check question start BEFORE metadata check so Question #1 is never skipped
-    if (isQuestionStart(trimmed)) {
-      hasFoundFirstQuestion = true;
+    // 2. Check standalone reading-passage header BETWEEN questions (after the current question already has options/key)
+    const passageRange = parsePassageRangeHeader(trimmed);
+    if (
+      passageRange &&
+      (!hasFoundFirstQuestion || blockHasOptionsOrKey(currentBlockLines)) &&
+      !isQuestionStart(trimmed)
+    ) {
+      flushPassageBuffer();
       if (currentBlockLines.length > 0) {
         questionBlocks.push({
+          questionNumber: currentQuestionNum ?? undefined,
+          sectionType: currentSectionType,
+          rawLines: currentBlockLines,
+        });
+        currentBlockLines = [];
+      }
+      collectingPassage = true;
+      passageTargetRange = passageRange;
+      passageLinesBuffer = [trimmed];
+      continue;
+    }
+
+    // 3. Check Question Start (with smart protection for embedded numbered lists inside reading passages!)
+    const candidateStartsQuestion = isQuestionStart(trimmed);
+    if (candidateStartsQuestion) {
+      const candNum = extractLeadingQuestionNumber(trimmed);
+      const prevLineInBlock =
+        currentBlockLines.length > 0 ? currentBlockLines[currentBlockLines.length - 1] : '';
+      const currentHasOptsOrKey = blockHasOptionsOrKey(currentBlockLines);
+
+      // Protect embedded numbered lists inside an unfinished question block (no options/key yet):
+      // e.g. "5. Perhatikan pernyataan berikut:\n1. Cepat\n2. Tepat\nPernyataan yang benar..."
+      const looksLikeEmbeddedList =
+        hasFoundFirstQuestion &&
+        currentBlockLines.length > 0 &&
+        !sectionJustChanged &&
+        !currentHasOptsOrKey &&
+        candNum !== null &&
+        currentQuestionNum !== null &&
+        ((candNum === 1 && currentQuestionNum > 1) ||
+          (candNum <= currentQuestionNum && isEmbeddedListLeadIn(prevLineInBlock)) ||
+          (candNum < currentQuestionNum && candNum <= 6 && !/MULTIPLE\s+CHOICE|TRUE\s*\/?\s*FALSE|FILL\s+IN/i.test(trimmed)));
+
+      if (looksLikeEmbeddedList) {
+        currentBlockLines.push(trimmed);
+        continue;
+      }
+
+      flushPassageBuffer();
+      hasFoundFirstQuestion = true;
+      sectionJustChanged = false;
+      if (currentBlockLines.length > 0) {
+        questionBlocks.push({
+          questionNumber: currentQuestionNum ?? undefined,
           sectionType: currentSectionType,
           rawLines: currentBlockLines,
         });
       }
       currentBlockLines = [trimmed];
-    } else if (!hasFoundFirstQuestion && isDocumentMetadata(trimmed)) {
-      continue;
+      currentQuestionNum = candNum ?? questionBlocks.length + 1;
+    } else if (collectingPassage) {
+      passageLinesBuffer.push(trimmed);
+    } else if (!hasFoundFirstQuestion) {
+      if (isDocumentMetadata(trimmed)) {
+        continue;
+      }
+      // Preserve pre-Q1 reading passages instead of silently discarding them!
+      if (isPassageIntroLine(trimmed) || passageLinesBuffer.length > 0) {
+        collectingPassage = true;
+        passageLinesBuffer.push(trimmed);
+      }
     } else {
-      if (hasFoundFirstQuestion && currentBlockLines.length > 0) {
+      if (currentBlockLines.length > 0) {
         currentBlockLines.push(trimmed);
       }
     }
   }
 
+  flushPassageBuffer();
   if (currentBlockLines.length > 0) {
     questionBlocks.push({
+      questionNumber: currentQuestionNum ?? undefined,
       sectionType: currentSectionType,
       rawLines: currentBlockLines,
     });
   }
 
-  // Fallback: If no numbered question blocks found, split by double newlines
+  // Fallback: If no numbered question blocks found, keep paragraphs connected with their following options instead of splitting passages apart
   if (questionBlocks.length === 0) {
-    const paragraphs = text.split(/\n\s*\n/).filter((p) => p.trim().length > 15);
+    const paragraphs = text.split(/\n\s*\n/).filter((p) => p.trim().length > 10);
+    let pendingLines: string[] = [];
     paragraphs.forEach((p) => {
-      const pLines = p.split('\n').map((l) => l.trim()).filter(Boolean);
-      if (pLines.length > 0 && !isDocumentMetadata(pLines[0])) {
+      const pLines = p
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (pLines.length === 0 || isDocumentMetadata(pLines[0])) return;
+      const hasOpts = blockHasOptionsOrKey(pLines);
+      if (!hasOpts && (isPassageIntroLine(pLines[0]) || !pLines.some((l) => l.includes('?')))) {
+        pendingLines.push(...pLines);
+      } else {
         questionBlocks.push({
           sectionType: currentSectionType,
-          rawLines: pLines,
+          rawLines: [...pendingLines, ...pLines],
         });
+        pendingLines = [];
       }
     });
+    if (pendingLines.length > 0) {
+      if (questionBlocks.length > 0) {
+        questionBlocks[questionBlocks.length - 1].rawLines.push(...pendingLines);
+      } else {
+        questionBlocks.push({
+          sectionType: currentSectionType,
+          rawLines: pendingLines,
+        });
+      }
+    }
   }
 
   const questions: Question[] = [];
@@ -1024,14 +1244,47 @@ export function parseQuestionsFromRawText(
     let lastField: 'question' | 'option' | 'key' | 'explanation' | 'hint' | null = null;
 
     // Extract question number from first line if available
-    let questionNumber = index + 1;
+    let questionNumber = block.questionNumber ?? index + 1;
     const numMatch = blockLines[0].match(/^(?:(?:Soal|No\.?|Nomor|Pertanyaan|Butir)?\s*(\d{1,3}))[\.\:\)]/i);
-    if (numMatch) {
+    if (numMatch && !block.questionNumber) {
       const parsedNum = parseInt(numMatch[1], 10);
       if (!isNaN(parsedNum)) questionNumber = parsedNum;
     }
 
+    // Collect bullet/circle option lines (e.g. Wayground/Quizizz "○ option", "✓ option", "☐ option") when no lettered options exist
+    const bulletOptLines = blockLines.filter((bl) =>
+      /^[ \t]*[○●☐☑✓✔□■•][ \t]+\S/.test(bl)
+    );
+    const hasLetteredOpts = blockLines.some((bl) =>
+      /^[ \t]*\*?(?:[A-E][\.\)\:]|[a-e][\)\:]|\[[A-Ea-e]\]|\([A-Ea-e]\))[ \t]+\S/.test(bl)
+    );
+    const useBulletFallback = !hasLetteredOpts && bulletOptLines.length >= 2;
+    let bulletLetterCode = 65;
+
     for (const line of blockLines) {
+      // Skip Wayground/Quizizz timing metadata header line if it appears standalone right after the number
+      const strippedWaygroundMeta = line
+        .replace(
+          /^\d{1,3}[\.\)\:]\s*(?:MULTIPLE\s+CHOICE|MULTI[- ]?SELECT|CHECKBOX|TRUE\s*\/?\s*FALSE|FILL\s+IN\s+THE\s+BLANK|SHORT\s+ANSWER|OPEN[- ]?ENDED)\b[^\n]*/i,
+          ''
+        )
+        .trim();
+      if (
+        /^(?:MULTIPLE\s+CHOICE|MULTI[- ]?SELECT|CHECKBOX|TRUE\s*\/?\s*FALSE|FILL\s+IN\s+THE\s+BLANK|SHORT\s+ANSWER|OPEN[- ]?ENDED)(?:\s*[•·|]\s*[^\n]+)?$/i.test(
+          line.trim()
+        )
+      ) {
+        continue;
+      }
+      if (
+        line !== strippedWaygroundMeta &&
+        strippedWaygroundMeta === '' &&
+        !questionText
+      ) {
+        // Wait for the actual question/passage lines on subsequent lines
+        continue;
+      }
+
       // 1. Answer Key Line (require ':' or '=' so normal prose sentences containing "jawaban"/"kunci" are NEVER truncated!)
       const keyMatch = line.match(
         /^(?:Kunci\s*Jawaban|Jawab(?:an)?\s*Benar|Kunci|Jawaban|Answer|Key|Jwb)[ \t]*[:=][ \t]*(.+)$/i
@@ -1135,9 +1388,14 @@ export function parseQuestionsFromRawText(
       if (singleOptMatch) {
         const rawLetter = singleOptMatch[2] || singleOptMatch[3] || singleOptMatch[4] || '';
         const letter = rawLetter.toUpperCase();
-        // Avoid treating lowercase "a. ..." continuation inside a question when no uppercase A exists unless line really starts with A/a
+        const isParenOrBracketLower =
+          /^\*?[ \t]*(?:[a-e][\)\:]|\[[a-e]\]|\([a-e]\))[ \t]+/.test(line);
+        // Avoid treating lowercase "a. ..." continuation inside a question when no uppercase A exists unless line really starts with A/a or unambiguous paren/bracket marker
         const isPlausibleOption =
-          rawOptions.length > 0 || letter === 'A' || /[A-E]/.test(rawLetter);
+          rawOptions.length > 0 ||
+          letter === 'A' ||
+          /[A-E]/.test(rawLetter) ||
+          isParenOrBracketLower;
 
         if (isPlausibleOption) {
           // Safeguard: split any remaining sequential inline option marker still embedded inside singleOptMatch[5]
@@ -1208,6 +1466,26 @@ export function parseQuestionsFromRawText(
         }
       }
 
+      // 4c. Wayground/Quizizz bullet/circle/checkbox option fallback (only when no A-E lettered options exist in this block)
+      if (useBulletFallback && bulletLetterCode <= 69) {
+        const bulletMatch = line.match(/^[ \t]*([○●☐☑✓✔□■•])[ \t]+(.+)$/);
+        if (bulletMatch) {
+          const isChecked = /[☑✓✔●■]/.test(bulletMatch[1]);
+          const { text: bText, isMarked } = parseOptionSegment(
+            isChecked ? '*' : '',
+            bulletMatch[2]
+          );
+          rawOptions.push({
+            letter: String.fromCharCode(bulletLetterCode),
+            text: bText,
+            isMarkedCorrect: isChecked || isMarked,
+          });
+          bulletLetterCode++;
+          lastField = 'option';
+          continue;
+        }
+      }
+
       // 5. Accumulate Question Text or Multi-Line Continuation (NEVER drop wrapped option/explanation/hint lines!)
       if (!questionText) {
         const stripped = line
@@ -1238,6 +1516,23 @@ export function parseQuestionsFromRawText(
     }
 
     if (!questionText || questionText.trim().length === 0) return;
+
+    // Prepend any matching shared reading passage (e.g. "Bacalah teks berikut untuk menjawab soal nomor 1-3!") without truncating a single word!
+    const matchingPassages: string[] = [];
+    if (index === 0 && preFirstQuestionPassage.length > 0) {
+      matchingPassages.push(...preFirstQuestionPassage);
+    }
+    for (const rp of rangedPassages) {
+      if (questionNumber >= rp.start && questionNumber <= rp.end) {
+        matchingPassages.push(rp.text);
+      }
+    }
+    if (matchingPassages.length > 0) {
+      const passagePrefix = matchingPassages.join('\n\n').trim();
+      if (!questionText.includes(passagePrefix.slice(0, Math.min(40, passagePrefix.length)))) {
+        questionText = `${passagePrefix}\n\n${questionText}`;
+      }
+    }
 
     // Check if key is available from bottom answer key map
     if (!detectedKey && bottomKeyMap.has(questionNumber)) {
@@ -1316,28 +1611,83 @@ export function parseQuestionsFromRawText(
     let acceptableAnswers: string[] | undefined = undefined;
     let matchingPairs: MatchingPair[] | undefined = undefined;
 
-    if (type === 'complex_multiple_choice') {
-      const sortedOpts = rawOptions.sort((a, b) => a.letter.localeCompare(b.letter));
-      let finalOpts = sortedOpts.map((o) => o.text);
+    // Helper: deduplicate repeated option letters (e.g. faux-bold PDF duplication) and keep A-E slots aligned!
+    const normalizeRawOptions = () => {
+      if (rawOptions.length === 0) {
+        return {
+          finalOpts: ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'],
+          slotEntries: [] as ({ letter: string; text: string; isMarkedCorrect?: boolean } | null)[],
+        };
+      }
 
-      if (finalOpts.length === 0) {
-        finalOpts = ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'];
-      } else {
-        while (finalOpts.length < 4) {
-          finalOpts.push(`Pilihan ${String.fromCharCode(65 + finalOpts.length)}`);
+      const byLetter = new Map<string, { letter: string; text: string; isMarkedCorrect?: boolean }>();
+      const overflow: { letter: string; text: string; isMarkedCorrect?: boolean }[] = [];
+
+      for (const opt of rawOptions) {
+        const key = opt.letter.toUpperCase();
+        const existing = byLetter.get(key);
+        if (!existing) {
+          byLetter.set(key, { ...opt, letter: key });
+        } else {
+          const exNorm = existing.text.toLowerCase().replace(/\s+/g, ' ').trim();
+          const curNorm = opt.text.toLowerCase().replace(/\s+/g, ' ').trim();
+          // Duplicate faux-bold entry -> merge/keep longer version & preserve marked correctness
+          if (exNorm === curNorm || exNorm.includes(curNorm)) {
+            existing.isMarkedCorrect = existing.isMarkedCorrect || opt.isMarkedCorrect;
+          } else if (curNorm.includes(exNorm)) {
+            byLetter.set(key, {
+              letter: key,
+              text: opt.text,
+              isMarkedCorrect: existing.isMarkedCorrect || opt.isMarkedCorrect,
+            });
+          } else {
+            overflow.push({ ...opt, letter: key });
+          }
         }
       }
-      options = finalOpts.slice(0, 5);
+
+      // Place any genuinely distinct overflow options into unused letter slots A-E in order
+      for (const ov of overflow) {
+        for (let code = 65; code <= 69; code++) {
+          const slotKey = String.fromCharCode(code);
+          if (!byLetter.has(slotKey)) {
+            byLetter.set(slotKey, { ...ov, letter: slotKey });
+            break;
+          }
+        }
+      }
+
+      const presentCodes = Array.from(byLetter.keys())
+        .map((l) => l.charCodeAt(0))
+        .filter((c) => c >= 65 && c <= 69);
+      const maxCode = presentCodes.length > 0 ? Math.max(...presentCodes) : 68;
+      const targetLen = Math.min(5, Math.max(4, maxCode - 65 + 1));
+
+      const finalOpts: string[] = [];
+      const slotEntries: ({ letter: string; text: string; isMarkedCorrect?: boolean } | null)[] = [];
+      for (let i = 0; i < targetLen; i++) {
+        const slotKey = String.fromCharCode(65 + i);
+        const entry = byLetter.get(slotKey) || null;
+        slotEntries.push(entry);
+        finalOpts.push(entry ? entry.text : `Pilihan ${slotKey}`);
+      }
+
+      return { finalOpts, slotEntries };
+    };
+
+    if (type === 'complex_multiple_choice') {
+      const { finalOpts, slotEntries } = normalizeRawOptions();
+      options = finalOpts;
 
       // Check marked options (*)
-      const markedIndices = sortedOpts
-        .map((o, idx) => (o.isMarkedCorrect ? idx : -1))
+      const markedIndices = slotEntries
+        .map((o, idx) => (o?.isMarkedCorrect ? idx : -1))
         .filter((idx) => idx >= 0 && idx < options!.length);
 
       if (markedIndices.length > 0) {
         correctIndices = markedIndices;
       } else {
-        const letters = detectedKey.toUpperCase().match(/[A-E]/g) || [];
+        const letters = detectedKey.toUpperCase().match(/\b[A-E]\b/g) || [];
         if (letters.length > 0) {
           correctIndices = Array.from(
             new Set(letters.map((l) => l.charCodeAt(0) - 65).filter((i) => i < options!.length))
@@ -1349,20 +1699,11 @@ export function parseQuestionsFromRawText(
       correctIndex = correctIndices[0] || 0;
       correctAnswer = correctIndices.map((i) => options![i] || `Pilihan ${String.fromCharCode(65 + i)}`).join(', ');
     } else if (type === 'multiple_choice') {
-      const sortedOpts = rawOptions.sort((a, b) => a.letter.localeCompare(b.letter));
-      let finalOpts = sortedOpts.map((o) => o.text);
-
-      if (finalOpts.length === 0) {
-        finalOpts = ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'];
-      } else {
-        while (finalOpts.length < 4) {
-          finalOpts.push(`Pilihan ${String.fromCharCode(65 + finalOpts.length)}`);
-        }
-      }
-      options = finalOpts.slice(0, 5);
+      const { finalOpts, slotEntries } = normalizeRawOptions();
+      options = finalOpts;
 
       // Check marked option first (*)
-      const markedIdx = sortedOpts.findIndex((o) => o.isMarkedCorrect);
+      const markedIdx = slotEntries.findIndex((o) => Boolean(o?.isMarkedCorrect));
       if (markedIdx >= 0) {
         correctIndex = markedIdx;
       } else {
@@ -1443,10 +1784,11 @@ export function parseQuestionsFromRawText(
       acceptableAnswers = [correctAnswer, correctAnswer.toLowerCase()];
     }
 
-    // Clean question text ONLY of explicit metadata lines with ':' or '=' (never strip normal prose words!)
+    // Clean question text ONLY of explicit standalone metadata lines starting with keyword + ':' or '=' (never truncate mid-sentence quotes!)
     questionText = questionText
-      .replace(/\n?(?:Kunci\s*Jawaban|Jawab(?:an)?\s*Benar|Kunci|Jawaban|Answer|Key|Jwb)[ \t]*[:=][ \t]*.+$/gim, '')
-      .replace(/\n?(?:Pembahasan|Penjelasan|Explanation|Petunjuk|Hint)[ \t]*[:=][ \t]*.+$/gim, '')
+      .replace(/^(?:Kunci\s*Jawaban|Jawab(?:an)?\s*Benar|Kunci|Jawaban|Answer|Key|Jwb)[ \t]*[:=][ \t]*.+$/gim, '')
+      .replace(/^(?:Pembahasan|Penjelasan|Explanation|Petunjuk|Hint)[ \t]*[:=][ \t]*.+$/gim, '')
+      .replace(/\n{3,}/g, '\n\n')
       .trim();
 
     questions.push({
@@ -1610,15 +1952,20 @@ async function extractPdfTextViaServer(file: File): Promise<string> {
 function extractTextFromPdfBufferFallback(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   let binaryStr = '';
-  const len = Math.min(bytes.length, 500000);
+  const len = Math.min(bytes.length, 5_000_000);
   for (let i = 0; i < len; i++) {
     binaryStr += String.fromCharCode(bytes[i]);
   }
 
-  const matches = binaryStr.match(/\(([^()]{2,150})\)\s*T[jJ]/g) || [];
+  const matches = binaryStr.match(/\(([^()]{1,400})\)\s*T[jJ]/g) || [];
   if (matches.length > 5) {
     return matches
-      .map((m) => m.replace(/^\(/, '').replace(/\)\s*T[jJ]$/, ''))
+      .map((m) =>
+        m
+          .replace(/^\(/, '')
+          .replace(/\)\s*T[jJ]$/, '')
+          .replace(/\\([()\\])/g, '$1')
+      )
       .filter((t) => /^[a-zA-Z0-9\s.,?!:;'"()/-]+$/.test(t))
       .join('\n');
   }
@@ -1628,7 +1975,8 @@ function extractTextFromPdfBufferFallback(buffer: ArrayBuffer): string {
 
 /**
  * Parse PDF file (.pdf)
- * Groups text blocks by page and vertical coordinates to preserve line structure accurately.
+ * Deduplicates faux-bold/overlapping text items, uses font-scaled line tolerance,
+ * and preserves horizontal column gaps so 2-column options remain cleanly separated.
  */
 export async function parsePdfDocumentFile(file: File): Promise<ParsedFileResult> {
   const arrayBuffer = await file.arrayBuffer();
@@ -1646,38 +1994,90 @@ export async function parsePdfDocumentFile(file: File): Promise<ParsedFileResult
       interface TextLineItem {
         y: number;
         x: number;
+        width: number;
+        height: number;
         str: string;
       }
 
-      const items: TextLineItem[] = [];
+      const rawItems: TextLineItem[] = [];
 
       for (const item of textContent.items as any[]) {
         const str = cleanStr(item.str);
         if (!str) continue;
-        const x = item.transform ? Math.round(item.transform[4]) : 0;
-        const y = item.transform ? Math.round(item.transform[5]) : 0;
-        items.push({ x, y, str });
+        const x = item.transform ? Number(item.transform[4]) : 0;
+        const y = item.transform ? Number(item.transform[5]) : 0;
+        const fontSize = item.transform ? Math.abs(Number(item.transform[0])) || Math.abs(Number(item.transform[3])) || 10 : 10;
+        const width = Number(item.width) || 0;
+        const height = Number(item.height) || fontSize;
+        rawItems.push({ x, y, width, height, str });
       }
 
-      // Sort top-to-bottom (higher Y to lower Y in PDF), then left-to-right (lower X to higher X)
-      items.sort((a, b) => {
-        if (Math.abs(a.y - b.y) > 4) {
-          return b.y - a.y;
+      // 1. Deduplicate faux-bold / shadow-rendered duplicate PDF items at nearly identical (x, y) coordinates
+      const items: TextLineItem[] = [];
+      for (const cur of rawItems) {
+        const isDuplicate = items.some(
+          (prev) =>
+            prev.str === cur.str &&
+            Math.abs(prev.y - cur.y) <= Math.max(2.5, cur.height * 0.25) &&
+            Math.abs(prev.x - cur.x) <= Math.max(2.5, cur.height * 0.25)
+        );
+        if (!isDuplicate) {
+          items.push(cur);
         }
-        return a.x - b.x;
-      });
+      }
+
+      // 2. Group into horizontal lines with font-height-aware Y tolerance
+      items.sort((a, b) => b.y - a.y);
+
+      const lineGroups: { refY: number; refH: number; items: TextLineItem[] }[] = [];
+      for (const it of items) {
+        let matchedGroup: { refY: number; refH: number; items: TextLineItem[] } | null = null;
+        for (let g = lineGroups.length - 1; g >= Math.max(0, lineGroups.length - 5); g--) {
+          const grp = lineGroups[g];
+          const tol = Math.max(4, Math.min(grp.refH, it.height) * 0.45);
+          if (Math.abs(it.y - grp.refY) <= tol) {
+            matchedGroup = grp;
+            break;
+          }
+        }
+        if (matchedGroup) {
+          matchedGroup.items.push(it);
+        } else {
+          lineGroups.push({ refY: it.y, refH: it.height, items: [it] });
+        }
+      }
+
+      lineGroups.sort((a, b) => b.refY - a.refY);
 
       let pageText = '';
-      let lastY: number | null = null;
+      for (const grp of lineGroups) {
+        grp.items.sort((a, b) => a.x - b.x);
+        let lineStr = '';
+        let prevEnd = 0;
+        let prevItem: TextLineItem | null = null;
 
-      for (const item of items) {
-        if (lastY !== null && Math.abs(item.y - lastY) > 4) {
-          pageText += '\n';
-        } else if (pageText && !pageText.endsWith('\n') && !pageText.endsWith(' ')) {
-          pageText += ' ';
+        for (const it of grp.items) {
+          if (prevItem) {
+            // Skip overlapping identical substring artifact (partial faux-bold)
+            if (it.str === prevItem.str && it.x <= prevItem.x + Math.max(3, prevItem.width * 0.35)) {
+              continue;
+            }
+            const gap = it.x - prevEnd;
+            const colThreshold = Math.max(18, prevItem.height * 1.8);
+            if (gap > colThreshold) {
+              lineStr += ' \t ';
+            } else if (gap > Math.max(1.2, prevItem.height * 0.15) && !lineStr.endsWith(' ')) {
+              lineStr += ' ';
+            }
+          }
+          lineStr += it.str;
+          prevEnd = Math.max(prevEnd, it.x + it.width);
+          prevItem = it;
         }
-        pageText += item.str;
-        lastY = item.y;
+
+        if (lineStr.trim()) {
+          pageText += lineStr.trim() + '\n';
+        }
       }
 
       fullText += pageText + '\n\n';
