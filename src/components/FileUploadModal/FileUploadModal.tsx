@@ -5,6 +5,7 @@ import {
   FileText,
   FileCheck,
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Download,
   Loader2,
@@ -26,6 +27,7 @@ import {
   downloadExcelTemplate,
   downloadCsvTemplate,
   ParsedFileResult,
+  inspectQuestionParseWarnings,
 } from '../../utils/fileQuestionParser';
 import { QuizSet, Question, Jenjang, MataPelajaran, Difficulty } from '../../types';
 import { QuestionImageUploader } from '../common/QuestionImageUploader';
@@ -73,10 +75,22 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
   const [previewQuestions, setPreviewQuestions] = useState<Question[]>([]);
   const [editingQuestionIdx, setEditingQuestionIdx] = useState<number | null>(null);
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string>('all');
+  const [showRawTextPreview, setShowRawTextPreview] = useState(false);
+  const [manuallyKeyedIds, setManuallyKeyedIds] = useState<Set<string>>(new Set());
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
+
+  const markQuestionKeyVerified = (id?: string) => {
+    if (!id) return;
+    setManuallyKeyedIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  };
 
   const handleUpdateQuestion = (idx: number, patch: Partial<Question>) => {
     setPreviewQuestions((prev) => {
@@ -119,6 +133,10 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
       setCustomTargetClass(result.targetClass || 'Kelas 7 SMP');
       setCustomDifficulty(result.difficulty);
       setPreviewQuestions(result.questions);
+      setEditingQuestionIdx(null);
+      setSelectedTypeFilter('all');
+      setShowRawTextPreview(false);
+      setManuallyKeyedIds(new Set());
       sounds.playSuccess();
     } catch (err: any) {
       console.error('File parse error:', err);
@@ -360,26 +378,96 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
           {/* STEP 2: PREVIEW & CUSTOMIZATION AFTER PARSING */}
           {parsedData && (
             <div className="space-y-6">
-              {/* Success Notification */}
-              <div className="p-4 rounded-2xl bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 text-xs sm:text-sm flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                  <span>
-                    Berhasil membaca file <strong>{parsedData.sourceFileName}</strong> • Terdeteksi{' '}
-                    <strong>{previewQuestions.length} butir soal</strong> siap diimpor!
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setParsedData(null);
-                    setPreviewQuestions([]);
-                  }}
-                  className="text-xs underline hover:text-white font-bold cursor-pointer"
-                >
-                  Ganti File
-                </button>
-              </div>
+              {/* Count Comparison & File Summary Notification */}
+              {(() => {
+                const countMismatch =
+                  parsedData.expectedCount !== parsedData.detectedCount ||
+                  parsedData.missingQuestionNumbers.length > 0;
+                return (
+                  <div className="space-y-3">
+                    <div
+                      className={`p-4 rounded-2xl border text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        countMismatch
+                          ? 'bg-amber-950/50 border-amber-500/50 text-amber-200'
+                          : 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        {countMismatch ? (
+                          <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                        ) : (
+                          <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                        )}
+                        <div className="space-y-1">
+                          <div>
+                            Berhasil membaca file <strong>{parsedData.sourceFileName}</strong>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="px-2 py-0.5 rounded-lg bg-black/30 font-extrabold">
+                              Terdeteksi: {previewQuestions.length} soal
+                            </span>
+                            <span className="px-2 py-0.5 rounded-lg bg-black/30 font-extrabold">
+                              Perkiraan nomor di file: {parsedData.expectedCount} soal
+                            </span>
+                            {parsedData.detectedCount === parsedData.expectedCount &&
+                              parsedData.missingQuestionNumbers.length === 0 && (
+                                <span className="text-emerald-300 font-bold">✓ Jumlah sesuai</span>
+                              )}
+                          </div>
+                          {parsedData.missingQuestionNumbers.length > 0 && (
+                            <p className="text-xs text-amber-300 font-bold">
+                              Nomor soal yang belum terbaca / terlewat:{' '}
+                              {parsedData.missingQuestionNumbers.map((n) => `#${n}`).join(', ')}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0 self-start sm:self-center">
+                        {parsedData.rawTextPreview && (
+                          <button
+                            type="button"
+                            onClick={() => setShowRawTextPreview((v) => !v)}
+                            className="text-xs font-bold px-2.5 py-1.5 rounded-xl bg-black/30 hover:bg-black/50 text-slate-200 border border-white/10 flex items-center gap-1 cursor-pointer"
+                          >
+                            {showRawTextPreview ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                            <span>{showRawTextPreview ? 'Sembunyikan Teks' : 'Cek Teks File'}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setParsedData(null);
+                            setPreviewQuestions([]);
+                            setEditingQuestionIdx(null);
+                            setSelectedTypeFilter('all');
+                            setShowRawTextPreview(false);
+                            setManuallyKeyedIds(new Set());
+                          }}
+                          className="text-xs underline hover:text-white font-bold cursor-pointer"
+                        >
+                          Ganti File
+                        </button>
+                      </div>
+                    </div>
+
+                    {showRawTextPreview && parsedData.rawTextPreview && (
+                      <div className="p-4 rounded-2xl bg-slate-950 border border-slate-700 space-y-2">
+                        <div className="text-xs font-extrabold text-slate-300">
+                          Teks Penuh Hasil Ekstraksi File (Untuk Perbandingan & Koreksi):
+                        </div>
+                        <pre className="text-[11px] text-slate-300 font-mono whitespace-pre-wrap break-words max-h-64 overflow-y-auto bg-slate-900/80 p-3 rounded-xl border border-slate-800 leading-relaxed">
+                          {parsedData.rawTextPreview}
+                        </pre>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Customization Grid */}
               <div className="bg-slate-800/60 border border-slate-700/80 rounded-2xl p-5 space-y-4">
@@ -472,6 +560,21 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
 
               {/* Questions List Preview & Editing */}
               {(() => {
+                const initialMissingKeySet = new Set(
+                  parsedData.warningQuestions
+                    .filter((w) => w.reasons.some((r) => r.toLowerCase().includes('kunci jawaban belum terdeteksi')))
+                    .map((w) => parsedData.questions[w.questionIndex]?.id)
+                    .filter(Boolean) as string[]
+                );
+
+                const warningsByIdx = previewQuestions.map((q) => {
+                  const stillMissingKey =
+                    initialMissingKeySet.has(q.id) && !manuallyKeyedIds.has(q.id);
+                  return inspectQuestionParseWarnings(q, { missingKey: stillMissingKey });
+                });
+
+                const warningCount = warningsByIdx.filter((list) => list.length > 0).length;
+
                 const mcCount = previewQuestions.filter((q) => q.type === 'multiple_choice').length;
                 const cmcCount = previewQuestions.filter((q) => q.type === 'complex_multiple_choice').length;
                 const tfCount = previewQuestions.filter((q) => q.type === 'true_false').length;
@@ -479,9 +582,10 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                 const matchCount = previewQuestions.filter((q) => q.type === 'matching').length;
 
                 const filteredList = previewQuestions
-                  .map((q, originalIdx) => ({ q, originalIdx }))
-                  .filter(({ q }) => {
+                  .map((q, originalIdx) => ({ q, originalIdx, warnings: warningsByIdx[originalIdx] }))
+                  .filter(({ q, warnings }) => {
                     if (selectedTypeFilter === 'all') return true;
+                    if (selectedTypeFilter === 'warnings') return warnings.length > 0;
                     return q.type === selectedTypeFilter;
                   });
 
@@ -493,16 +597,31 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                         <div className="flex items-center gap-2">
                           <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
                           <h4 className="text-sm font-black text-white">
-                            {previewQuestions.length} Butir Soal Berhasil Dipisahkan Otomatis
+                            Pratinjau & Koreksi {previewQuestions.length} Butir Soal
                           </h4>
                         </div>
-                        <span className="text-[11px] text-indigo-300 font-bold bg-indigo-900/60 px-2.5 py-1 rounded-lg border border-indigo-500/30 self-start sm:self-auto">
-                          Tipe Terdeteksi Mandiri
-                        </span>
+                        {warningCount > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedTypeFilter(
+                                selectedTypeFilter === 'warnings' ? 'all' : 'warnings'
+                              )
+                            }
+                            className="text-[11px] text-amber-200 font-extrabold bg-amber-600/30 hover:bg-amber-600/50 px-2.5 py-1 rounded-lg border border-amber-500/50 flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+                          >
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                            <span>{warningCount} Soal Perlu Dicek</span>
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-emerald-300 font-bold bg-emerald-900/40 px-2.5 py-1 rounded-lg border border-emerald-500/30 self-start sm:self-auto">
+                            Semua Opsi & Kunci Lengkap
+                          </span>
+                        )}
                       </div>
 
                       <p className="text-xs text-slate-300 leading-relaxed">
-                        Setiap pertanyaan telah dipisahkan menjadi satu kartu soal tersendiri. Anda dapat mengedit teks soal, mengganti opsi pilihan A-D, mengubah kunci jawaban, atau menambahkan soal baru sebelum disimpan.
+                        Periksa bacaan, opsi pilihan A–E, dan kunci jawaban sebelum disimpan. Soal yang opsinya kurang atau kosong tidak diisi placeholder otomatis dan diberi tanda peringatan.
                       </p>
 
                       {/* Filter by question type */}
@@ -518,6 +637,21 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                         >
                           Semua ({previewQuestions.length})
                         </button>
+
+                        {warningCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTypeFilter('warnings')}
+                            className={`px-3 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                              selectedTypeFilter === 'warnings'
+                                ? 'bg-amber-600 text-white shadow-sm'
+                                : 'bg-amber-950/60 text-amber-300 border border-amber-500/40 hover:bg-amber-900/60'
+                            }`}
+                          >
+                            <AlertTriangle className="w-3 h-3" />
+                            <span>Perlu Dicek ({warningCount})</span>
+                          </button>
+                        )}
 
                         <button
                           type="button"
@@ -584,9 +718,10 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                     </div>
 
                     {/* Questions Cards List */}
-                    <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
-                      {filteredList.map(({ q, originalIdx }) => {
+                    <div className="space-y-3 max-h-[32rem] overflow-y-auto pr-1">
+                      {filteredList.map(({ q, originalIdx, warnings }) => {
                         const isEditing = editingQuestionIdx === originalIdx;
+                        const hasWarning = warnings.length > 0;
 
                         return (
                           <div
@@ -594,6 +729,8 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                             className={`rounded-2xl border transition-all ${
                               isEditing
                                 ? 'bg-slate-900 border-indigo-500 shadow-xl ring-2 ring-indigo-500/20'
+                                : hasWarning
+                                ? 'bg-amber-950/20 border-amber-500/50 hover:border-amber-400'
                                 : 'bg-slate-800/80 border-slate-700/80 hover:border-slate-600'
                             }`}
                           >
@@ -630,9 +767,22 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                       : 'Menjodohkan'}
                                   </span>
 
-                                  <span className="text-xs font-bold text-emerald-400">
-                                    Kunci: {q.correctAnswer || 'A'}
+                                  <span
+                                    className={`text-xs font-bold ${
+                                      q.correctAnswer && q.correctAnswer.trim()
+                                        ? 'text-emerald-400'
+                                        : 'text-amber-400'
+                                    }`}
+                                  >
+                                    Kunci: {q.correctAnswer && q.correctAnswer.trim() ? q.correctAnswer : '(Belum ada)'}
                                   </span>
+
+                                  {hasWarning && (
+                                    <span className="text-[10px] font-extrabold uppercase bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded-md flex items-center gap-1">
+                                      <AlertTriangle className="w-3 h-3" />
+                                      Perlu Dicek
+                                    </span>
+                                  )}
 
                                   {q.imageUrl && (
                                     <span className="text-[10px] font-extrabold uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-md flex items-center gap-1">
@@ -647,19 +797,40 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                   )}
                                 </div>
 
+                                {hasWarning && (
+                                  <div className="p-2.5 rounded-xl bg-amber-950/50 border border-amber-500/40 text-[11px] text-amber-200 space-y-0.5">
+                                    {warnings.map((w, wIdx) => (
+                                      <div key={wIdx} className="flex items-start gap-1.5">
+                                        <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                                        <span>{w}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+
                                 {!isEditing && (
                                   <>
                                     <p className="text-xs sm:text-sm font-bold text-white break-words whitespace-pre-wrap leading-relaxed">
                                       <FormattedText text={q.question || '(Belum ada teks soal)'} />
                                     </p>
-                                    {(q.type === 'multiple_choice' || q.type === 'complex_multiple_choice') && q.options && q.options.length > 0 && (
+                                    {(q.type === 'multiple_choice' || q.type === 'complex_multiple_choice') && (
                                       <div className="text-[11px] text-slate-300 space-y-0.5 break-words whitespace-pre-wrap pt-1">
-                                        {q.options.map((opt, oIdx) => (
-                                          <div key={oIdx}>
-                                            <span className="font-extrabold text-indigo-300">{String.fromCharCode(65 + oIdx)}.</span>{' '}
-                                            <FormattedText text={opt} />
+                                        {q.options && q.options.length > 0 ? (
+                                          q.options.map((opt, oIdx) => (
+                                            <div key={oIdx}>
+                                              <span className="font-extrabold text-indigo-300">{String.fromCharCode(65 + oIdx)}.</span>{' '}
+                                              {opt && opt.trim() ? (
+                                                <FormattedText text={opt} />
+                                              ) : (
+                                                <span className="text-amber-300 italic">(Kosong — belum terbaca, klik Edit Soal)</span>
+                                              )}
+                                            </div>
+                                          ))
+                                        ) : (
+                                          <div className="text-amber-300 italic">
+                                            (Tidak ada pilihan jawaban yang terbaca — klik Edit Soal untuk menambahkan)
                                           </div>
-                                        ))}
+                                        )}
                                       </div>
                                     )}
                                     {q.type === 'matching' && q.matchingPairs && q.matchingPairs.length > 0 && (
@@ -713,7 +884,7 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                       value={q.type}
                                       onChange={(e) => {
                                         const newType = e.target.value as any;
-                                        const opts = q.options && q.options.length >= 2 ? q.options : ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'];
+                                        const opts = q.options || [];
                                         const resolvedIdx = resolveMultipleChoiceCorrectIndex({
                                           options: opts,
                                           correctIndex: q.correctIndex,
@@ -721,19 +892,25 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                         });
                                         handleUpdateQuestion(originalIdx, {
                                           type: newType,
-                                          correctIndex: newType === 'multiple_choice' ? resolvedIdx : 0,
+                                          correctIndex:
+                                            newType === 'multiple_choice' ||
+                                            newType === 'complex_multiple_choice'
+                                              ? resolvedIdx
+                                              : 0,
                                           correctAnswer:
                                             newType === 'true_false'
                                               ? 'Benar'
-                                              : newType === 'multiple_choice'
-                                              ? opts[resolvedIdx] || opts[0] || 'Pilihan A'
-                                              : 'Jawaban Tepat',
+                                              : newType === 'multiple_choice' ||
+                                                newType === 'complex_multiple_choice'
+                                              ? opts[resolvedIdx] ?? ''
+                                              : q.correctAnswer || '',
                                           isTrue: newType === 'true_false' ? true : q.isTrue,
                                         });
                                       }}
                                       className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs font-bold focus:border-indigo-500 focus:outline-none"
                                     >
-                                      <option value="multiple_choice">Pilihan Ganda (A, B, C, D)</option>
+                                      <option value="multiple_choice">Pilihan Ganda (A–E)</option>
+                                      <option value="complex_multiple_choice">PG Kompleks (Multi Jawaban)</option>
                                       <option value="true_false">Benar / Salah</option>
                                       <option value="fill_blank">Isian Singkat</option>
                                       <option value="matching">Menjodohkan</option>
@@ -771,22 +948,52 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                   />
                                 </div>
 
-                                {/* Multiple Choice Options */}
+                                {/* Multiple Choice / Complex Options */}
                                 {(q.type === 'multiple_choice' || q.type === 'complex_multiple_choice') && (() => {
-                                  const currentOpts = q.options && q.options.length >= 2 ? q.options : ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'];
+                                  const currentOpts = q.options || [];
                                   const effectiveIdx = resolveMultipleChoiceCorrectIndex({
                                     options: currentOpts,
                                     correctIndex: q.correctIndex,
                                     correctAnswer: q.correctAnswer,
                                   });
+                                  const isComplex = q.type === 'complex_multiple_choice';
+                                  const complexIndices = isComplex ? q.correctIndices || [] : [];
+
                                   return (
                                     <div className="space-y-2">
-                                      <label className="block text-xs font-extrabold text-indigo-300">
-                                        Pilihan Jawaban (Klik huruf untuk memilih kunci yang benar):
-                                      </label>
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <label className="block text-xs font-extrabold text-indigo-300">
+                                          Pilihan Jawaban A–E (Klik huruf untuk memilih kunci yang benar):
+                                        </label>
+                                        {currentOpts.length < 5 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              sounds.playClick();
+                                              handleUpdateQuestion(originalIdx, {
+                                                options: [...currentOpts, ''],
+                                              });
+                                            }}
+                                            className="px-2.5 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/40 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                                          >
+                                            <Plus className="w-3 h-3" />
+                                            <span>Tambah Opsi {String.fromCharCode(65 + currentOpts.length)}</span>
+                                          </button>
+                                        )}
+                                      </div>
+
+                                      {currentOpts.length === 0 && (
+                                        <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200">
+                                          Belum ada opsi yang terbaca dari file. Klik tombol &ldquo;Tambah Opsi A&rdquo; di atas untuk menambahkan pilihan jawaban.
+                                        </div>
+                                      )}
+
                                       {currentOpts.map((optVal, optIdx) => {
                                         const letter = String.fromCharCode(65 + optIdx);
-                                        const isCorrect = effectiveIdx === optIdx;
+                                        const isCorrect = isComplex
+                                          ? complexIndices.includes(optIdx)
+                                          : effectiveIdx === optIdx && Boolean(optVal?.trim());
+                                        const isEmptySlot = !optVal || !optVal.trim();
 
                                         return (
                                           <div
@@ -794,6 +1001,8 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                             className={`flex items-start gap-2 p-2 rounded-xl border transition-all ${
                                               isCorrect
                                                 ? 'bg-emerald-950/40 border-emerald-500/60'
+                                                : isEmptySlot
+                                                ? 'bg-amber-950/20 border-amber-500/50'
                                                 : 'bg-slate-900 border-slate-800'
                                             }`}
                                           >
@@ -801,10 +1010,25 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                               type="button"
                                               onClick={() => {
                                                 sounds.playClick();
-                                                handleUpdateQuestion(originalIdx, {
-                                                  correctIndex: optIdx,
-                                                  correctAnswer: currentOpts[optIdx],
-                                                });
+                                                markQuestionKeyVerified(q.id);
+                                                if (isComplex) {
+                                                  const nextIndices = complexIndices.includes(optIdx)
+                                                    ? complexIndices.filter((i) => i !== optIdx)
+                                                    : [...complexIndices, optIdx].sort((a, b) => a - b);
+                                                  handleUpdateQuestion(originalIdx, {
+                                                    correctIndices: nextIndices,
+                                                    correctIndex: nextIndices[0] ?? 0,
+                                                    correctAnswer: nextIndices
+                                                      .map((i) => currentOpts[i])
+                                                      .filter((v) => Boolean(v && v.trim()))
+                                                      .join(', '),
+                                                  });
+                                                } else {
+                                                  handleUpdateQuestion(originalIdx, {
+                                                    correctIndex: optIdx,
+                                                    correctAnswer: currentOpts[optIdx],
+                                                  });
+                                                }
                                               }}
                                               className={`w-7 h-7 rounded-lg text-xs font-black flex items-center justify-center shrink-0 mt-0.5 transition-all cursor-pointer ${
                                                 isCorrect
@@ -822,20 +1046,78 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                               onChange={(e) => {
                                                 const updated = [...currentOpts];
                                                 updated[optIdx] = e.target.value;
-                                                handleUpdateQuestion(originalIdx, {
-                                                  options: updated,
-                                                  correctIndex: effectiveIdx,
-                                                  correctAnswer: isCorrect ? e.target.value : currentOpts[effectiveIdx] || q.correctAnswer,
-                                                });
+                                                if (isComplex) {
+                                                  handleUpdateQuestion(originalIdx, {
+                                                    options: updated,
+                                                    correctAnswer: complexIndices
+                                                      .map((i) => updated[i])
+                                                      .filter((v) => Boolean(v && v.trim()))
+                                                      .join(', '),
+                                                  });
+                                                } else {
+                                                  handleUpdateQuestion(originalIdx, {
+                                                    options: updated,
+                                                    correctIndex: effectiveIdx,
+                                                    correctAnswer:
+                                                      effectiveIdx === optIdx
+                                                        ? e.target.value
+                                                        : updated[effectiveIdx] ?? q.correctAnswer,
+                                                  });
+                                                }
                                               }}
-                                              placeholder={`Teks pilihan ${letter}...`}
+                                              placeholder={
+                                                isEmptySlot
+                                                  ? `Kosong — isi teks opsi ${letter}...`
+                                                  : `Teks pilihan ${letter}...`
+                                              }
                                               className="flex-1 min-w-0 bg-transparent text-xs text-white font-bold focus:outline-none resize-y leading-relaxed"
                                             />
 
                                             {isCorrect && (
                                               <span className="text-[10px] font-black uppercase text-emerald-400 px-2 py-0.5 rounded bg-emerald-500/20 shrink-0 mt-0.5">
-                                                Kunci Benar
+                                                Kunci
                                               </span>
+                                            )}
+
+                                            {currentOpts.length > 0 && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  sounds.playClick();
+                                                  const updated = currentOpts.filter((_, i) => i !== optIdx);
+                                                  if (isComplex) {
+                                                    const nextIndices = complexIndices
+                                                      .filter((i) => i !== optIdx)
+                                                      .map((i) => (i > optIdx ? i - 1 : i));
+                                                    handleUpdateQuestion(originalIdx, {
+                                                      options: updated,
+                                                      correctIndices: nextIndices,
+                                                      correctIndex: nextIndices[0] ?? 0,
+                                                      correctAnswer: nextIndices
+                                                        .map((i) => updated[i])
+                                                        .filter((v) => Boolean(v && v.trim()))
+                                                        .join(', '),
+                                                    });
+                                                  } else {
+                                                    const nextIdx = Math.max(
+                                                      0,
+                                                      Math.min(
+                                                        updated.length - 1,
+                                                        effectiveIdx > optIdx ? effectiveIdx - 1 : effectiveIdx
+                                                      )
+                                                    );
+                                                    handleUpdateQuestion(originalIdx, {
+                                                      options: updated,
+                                                      correctIndex: nextIdx,
+                                                      correctAnswer: updated[nextIdx] ?? '',
+                                                    });
+                                                  }
+                                                }}
+                                                className="p-1 text-slate-500 hover:text-rose-400 rounded-lg cursor-pointer mt-0.5"
+                                                title={`Hapus opsi ${letter}`}
+                                              >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                              </button>
                                             )}
                                           </div>
                                         );
@@ -855,6 +1137,7 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                         type="button"
                                         onClick={() => {
                                           sounds.playClick();
+                                          markQuestionKeyVerified(q.id);
                                           handleUpdateQuestion(originalIdx, {
                                             isTrue: true,
                                             correctAnswer: 'Benar',
@@ -872,6 +1155,7 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                         type="button"
                                         onClick={() => {
                                           sounds.playClick();
+                                          markQuestionKeyVerified(q.id);
                                           handleUpdateQuestion(originalIdx, {
                                             isTrue: false,
                                             correctAnswer: 'Salah',
@@ -898,12 +1182,15 @@ export const FileUploadModal: React.FC<FileUploadModalProps> = ({
                                     <input
                                       type="text"
                                       value={q.correctAnswer || ''}
-                                      onChange={(e) =>
+                                      onChange={(e) => {
+                                        markQuestionKeyVerified(q.id);
                                         handleUpdateQuestion(originalIdx, {
                                           correctAnswer: e.target.value,
-                                          acceptableAnswers: [e.target.value, e.target.value.toLowerCase()],
-                                        })
-                                      }
+                                          acceptableAnswers: e.target.value
+                                            ? [e.target.value, e.target.value.toLowerCase()]
+                                            : [],
+                                        });
+                                      }}
                                       placeholder="Contoh: Fotosintesis"
                                       className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs font-bold focus:border-purple-500 focus:outline-none"
                                     />

@@ -2,6 +2,12 @@ import * as XLSX from 'xlsx';
 import mammoth from 'mammoth';
 import { Question, QuestionType, QuizSet, MatchingPair, Jenjang, MataPelajaran, Difficulty } from '../types';
 
+export interface QuestionParseWarning {
+  questionIndex: number;
+  questionNumber: number;
+  reasons: string[];
+}
+
 export interface ParsedFileResult {
   title: string;
   description: string;
@@ -13,12 +19,111 @@ export interface ParsedFileResult {
   rawTextPreview?: string;
   sourceFileName: string;
   detectedCount: number;
+  expectedCount: number;
+  missingQuestionNumbers: number[];
+  warningQuestions: QuestionParseWarning[];
   typeBreakdown: {
     multiple_choice: number;
     complex_multiple_choice: number;
     true_false: number;
     fill_blank: number;
     matching: number;
+  };
+}
+
+/**
+ * Inspects a parsed or edited Question and returns human-readable warnings
+ * for missing/incomplete options, blank slots, or missing answer keys.
+ */
+export function inspectQuestionParseWarnings(
+  q: Question,
+  meta?: { missingKey?: boolean }
+): string[] {
+  const reasons: string[] = [];
+
+  if (!q.question || !q.question.trim()) {
+    reasons.push('Teks pertanyaan kosong.');
+  }
+
+  if (q.type === 'multiple_choice' || q.type === 'complex_multiple_choice') {
+    const opts = q.options || [];
+    if (opts.length === 0) {
+      reasons.push('Tidak ada pilihan jawaban (A–E) yang terbaca.');
+    } else {
+      const emptyLetters: string[] = [];
+      let filledCount = 0;
+      opts.forEach((opt, idx) => {
+        if (!opt || !opt.trim()) {
+          emptyLetters.push(String.fromCharCode(65 + idx));
+        } else {
+          filledCount++;
+        }
+      });
+
+      if (emptyLetters.length > 0) {
+        reasons.push(`Opsi ${emptyLetters.join(', ')} kosong / gagal terbaca.`);
+      }
+      if (filledCount < 4) {
+        reasons.push(`Hanya ${filledCount} pilihan jawaban terbaca (kurang dari 4 opsi A–D).`);
+      }
+    }
+
+    if (meta?.missingKey) {
+      reasons.push('Kunci jawaban belum terdeteksi — silakan pilih manual.');
+    } else if (!q.correctAnswer || !q.correctAnswer.trim()) {
+      reasons.push('Kunci jawaban kosong atau mengarah ke opsi yang tidak terbaca.');
+    } else if (
+      q.type === 'multiple_choice' &&
+      opts.length > 0 &&
+      typeof q.correctIndex === 'number' &&
+      (!opts[q.correctIndex] || !opts[q.correctIndex].trim())
+    ) {
+      reasons.push(`Kunci jawaban mengarah ke opsi ${String.fromCharCode(65 + q.correctIndex)} yang kosong.`);
+    }
+  } else if (q.type === 'fill_blank' || q.type === 'true_false') {
+    if (meta?.missingKey || !q.correctAnswer || !q.correctAnswer.trim()) {
+      reasons.push('Kunci jawaban belum terdeteksi — silakan cek kembali.');
+    }
+  } else if (q.type === 'matching') {
+    if (!q.matchingPairs || q.matchingPairs.length < 2) {
+      reasons.push('Pasangan menjodohkan belum lengkap terbaca (minimal 2 pasangan).');
+    }
+  }
+
+  return reasons;
+}
+
+function computeCountComparison(
+  questionNumbers: number[],
+  detectedCount: number
+): { expectedCount: number; missingQuestionNumbers: number[] } {
+  const validNums = Array.from(
+    new Set(questionNumbers.filter((n) => Number.isInteger(n) && n >= 1 && n <= 300))
+  ).sort((a, b) => a - b);
+
+  if (validNums.length === 0) {
+    return { expectedCount: detectedCount, missingQuestionNumbers: [] };
+  }
+
+  const minNum = validNums[0];
+  const maxNum = validNums[validNums.length - 1];
+  const numSet = new Set(validNums);
+
+  // Only treat as a sequential gap check when numbering is plausible (starts at 1/2 and doesn't jump to random years)
+  if (minNum <= 2 && maxNum <= Math.max(detectedCount * 3, detectedCount + 25)) {
+    const missing: number[] = [];
+    for (let n = 1; n <= maxNum; n++) {
+      if (!numSet.has(n)) missing.push(n);
+    }
+    return {
+      expectedCount: Math.max(detectedCount, maxNum),
+      missingQuestionNumbers: missing,
+    };
+  }
+
+  return {
+    expectedCount: Math.max(detectedCount, validNums.length),
+    missingQuestionNumbers: [],
   };
 }
 
@@ -238,6 +343,8 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
 
   const baseTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ');
   const questions: Question[] = [];
+  const questionNumbers: number[] = [];
+  const warningQuestions: QuestionParseWarning[] = [];
 
   const headerKeywords = [
     'soal',
@@ -337,11 +444,11 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
           if (found && cleanStr(row[found])) return cleanStr(row[found]);
         }
 
-        // 3. Substring match ONLY for longer descriptive patterns (len >= 3)
-        // Strictly prevents single letter 'a' or 'b' from matching 'Pertanyaan' or 'Jawaban'!
+        // 3. Substring match ONLY for longer descriptive normalized patterns (pNorm.length >= 3)
+        // Strictly prevents '(e)', '[a]', 'a.' from normalizing to 'e'/'a' and matching 'Tipe Soal' or 'Pertanyaan'!
         for (const pattern of patterns) {
-          if (pattern.length < 3) continue;
           const pNorm = normKey(pattern);
+          if (pNorm.length < 3) continue;
           const found = keys.find((k) => {
             const kNorm = normKey(k);
             return kNorm.length >= 3 && kNorm.includes(pNorm);
@@ -553,9 +660,16 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
       let correctIndex = 0;
       let correctIndices: number[] | undefined = undefined;
       let isTrue = true;
-      let correctAnswer = rawKey || optA || 'Benar';
+      let correctAnswer = rawKey || '';
       let acceptableAnswers: string[] | undefined = undefined;
       let matchingPairs: MatchingPair[] | undefined = undefined;
+
+      const rawNoStr = getVal(['no', 'no.', 'nomor', 'number', 'id']);
+      const parsedRowNo = parseInt(rawNoStr.replace(/[^\d]/g, ''), 10);
+      const questionNumber =
+        !isNaN(parsedRowNo) && parsedRowNo >= 1 && parsedRowNo <= 300
+          ? parsedRowNo
+          : questions.length + 1;
 
       const buildSpreadsheetOptions = (): string[] => {
         const rawList = [optA, optB, optC, optD, optE];
@@ -567,29 +681,34 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
           }
         }
         if (lastNonEmpty < 0) {
-          return ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'];
+          return [];
         }
-        const targetLen = Math.min(5, Math.max(4, lastNonEmpty + 1));
+        const targetLen = Math.min(5, lastNonEmpty + 1);
         const built: string[] = [];
         for (let i = 0; i < targetLen; i++) {
-          built.push(rawList[i] || `Pilihan ${String.fromCharCode(65 + i)}`);
+          built.push(rawList[i] || '');
         }
         return built;
       };
+
+      const missingKey = !rawKey.trim();
 
       if (type === 'complex_multiple_choice') {
         options = buildSpreadsheetOptions();
 
         const letters = rawKey.toUpperCase().match(/\b[A-E]\b/g) || [];
-        if (letters.length > 0) {
+        if (letters.length > 0 && options.length > 0) {
           correctIndices = Array.from(
             new Set(letters.map((l) => l.charCodeAt(0) - 65).filter((i) => i < options!.length))
           );
         } else {
-          correctIndices = [0, 1];
+          correctIndices = [];
         }
-        correctIndex = correctIndices[0] || 0;
-        correctAnswer = correctIndices.map((i) => options![i] || `Pilihan ${String.fromCharCode(65 + i)}`).join(', ');
+        correctIndex = correctIndices[0] ?? 0;
+        correctAnswer = correctIndices
+          .map((i) => options![i])
+          .filter((val) => Boolean(val && val.trim()))
+          .join(', ');
       } else if (type === 'multiple_choice') {
         options = buildSpreadsheetOptions();
 
@@ -597,15 +716,15 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
         const keyTokenMatch = keyTrimmed.match(/^(?:opsi|pilihan|jawaban|kunci)?\s*[\(\[]?\s*([A-E])\s*[\)\.\]]?$/i);
         const keyNumMatch = keyTrimmed.match(/^([0-4])$/);
 
-        if (keyTokenMatch) {
+        if (keyTokenMatch && options.length > 0) {
           const idx = keyTokenMatch[1].toUpperCase().charCodeAt(0) - 65;
           correctIndex = idx < options.length ? idx : 0;
-        } else if (keyNumMatch) {
+        } else if (keyNumMatch && options.length > 0) {
           const idx = Number(keyNumMatch[1]);
           correctIndex = idx < options.length ? idx : 0;
-        } else {
+        } else if (options.length > 0) {
           const exactIdx = options.findIndex(
-            (o) => o.toLowerCase().trim() === keyTrimmed.toLowerCase()
+            (o) => o && o.toLowerCase().trim() === keyTrimmed.toLowerCase()
           );
           if (exactIdx >= 0) {
             correctIndex = exactIdx;
@@ -619,7 +738,7 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
             }
           }
         }
-        correctAnswer = options[correctIndex] || options[0];
+        correctAnswer = options.length > 0 ? options[correctIndex] ?? '' : '';
       } else if (type === 'true_false') {
         options = ['Benar', 'Salah'];
         const keyLower = rawKey.toLowerCase().trim();
@@ -627,10 +746,10 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
         else if (keyLower === 'b' && optB.toLowerCase().includes('salah')) isTrue = false;
         else if (keyLower === 'salah' || keyLower === 'false' || keyLower === 's' || keyLower === '0') isTrue = false;
         else isTrue = true;
-        correctAnswer = isTrue ? 'Benar' : 'Salah';
+        correctAnswer = missingKey ? '' : isTrue ? 'Benar' : 'Salah';
       } else if (type === 'fill_blank') {
-        correctAnswer = rawKey || 'Jawaban Tepat';
-        acceptableAnswers = [correctAnswer, correctAnswer.toLowerCase()];
+        correctAnswer = rawKey.trim();
+        acceptableAnswers = correctAnswer ? [correctAnswer, correctAnswer.toLowerCase()] : [];
       } else if (type === 'matching') {
         const rawPairStr = rawKey || questionText;
         const pairTokens = rawPairStr.split(/[;\n]/).map((t) => t.trim()).filter(Boolean);
@@ -647,19 +766,14 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
           }
         });
 
-        if (parsedPairs.length >= 2) {
-          matchingPairs = parsedPairs;
-          correctAnswer = matchingPairs.map((p) => `${p.left} ↔ ${p.right}`).join(', ');
-        } else {
-          matchingPairs = [
-            { id: `p1-${questions.length}`, left: 'Konsep A', right: 'Definisi A' },
-            { id: `p2-${questions.length}`, left: 'Konsep B', right: 'Definisi B' },
-          ];
-          correctAnswer = 'Konsep A ↔ Definisi A, Konsep B ↔ Definisi B';
-        }
+        matchingPairs = parsedPairs;
+        correctAnswer =
+          matchingPairs.length > 0
+            ? matchingPairs.map((p) => `${p.left} ↔ ${p.right}`).join(', ')
+            : '';
       }
 
-      questions.push({
+      const builtQuestion: Question = {
         id: `imported-q-${Date.now()}-${questions.length + 1}`,
         type,
         question: questionText,
@@ -673,13 +787,30 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
         explanation,
         hint,
         anagramWord: 'KUIS',
-      });
+      };
+
+      const reasons = inspectQuestionParseWarnings(builtQuestion, { missingKey });
+      if (reasons.length > 0) {
+        warningQuestions.push({
+          questionIndex: questions.length,
+          questionNumber,
+          reasons,
+        });
+      }
+
+      questionNumbers.push(questionNumber);
+      questions.push(builtQuestion);
     });
   }
 
   if (questions.length === 0) {
     throw new Error('Tidak ditemukan baris data soal yang valid pada file spreadsheet ini.');
   }
+
+  const { expectedCount, missingQuestionNumbers } = computeCountComparison(
+    questionNumbers,
+    questions.length
+  );
 
   const typeBreakdown = {
     multiple_choice: questions.filter((q) => q.type === 'multiple_choice').length,
@@ -699,6 +830,9 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedFileResult>
     questions,
     sourceFileName: file.name,
     detectedCount: questions.length,
+    expectedCount,
+    missingQuestionNumbers,
+    warningQuestions,
     typeBreakdown,
   };
 }
@@ -763,9 +897,10 @@ export function parseQuestionsFromRawText(
     '$1\n\n'
   );
 
-  // 4. Ensure explicit question labels have clear preceding newlines without breaking inline (1) (2) lists or years/ratios
+  // 4. Ensure explicit question labels WITH delimiter (e.g. "Soal 1:", "Nomor 2.", "No. 3)") have clear preceding newlines
+  // without breaking mid-sentence references like "pernyataan nomor 1 manakah" or "soal nomor 1-25" or inline (1)/(2) lists.
   text = text.replace(
-    /([^\n\r])[ \t]+(?=(?:(?:Soal|Pertanyaan|Nomor|Butir)\s+(?:ke-?\d+|\d+)[\.\:\)]?|No\.?\s*\d{1,3}[\.\:\)])\s+[^\n\r])/gi,
+    /([^\n\r])[ \t]+(?=(?:(?:Soal|Pertanyaan|Nomor|Butir)\s+(?:ke-?\d+|\d+)[\.\:\)]|No\.?\s*\d{1,3}[\.\:\)])\s+[^\n\r])/gi,
     '$1\n'
   );
 
@@ -941,35 +1076,82 @@ export function parseQuestionsFromRawText(
     return !isNaN(n) && n >= 1 && n <= 300 ? n : null;
   };
 
-  // Detect reading-passage directive headers like "Bacalah teks berikut untuk menjawab soal nomor 1-3!"
-  const parsePassageRangeHeader = (line: string): { start: number; end: number } | null => {
+  // Detect reading-passage directive headers like:
+  // - "Bacalah teks berikut untuk menjawab soal nomor 1-25!" (no span cap)
+  // - "Bacalah teks berikut untuk menjawab soal nomor 1, 2, dan 3!"
+  // - "Perhatikan bacaan berikut untuk menjawab soal nomor 5!"
+  interface PassageTarget {
+    start: number;
+    end: number;
+    numbers?: number[];
+  }
+
+  const passageTargetMatches = (target: PassageTarget, qNum: number): boolean => {
+    if (target.numbers && target.numbers.length > 0) {
+      return target.numbers.includes(qNum);
+    }
+    return qNum >= target.start && qNum <= target.end;
+  };
+
+  const parsePassageRangeHeader = (line: string): PassageTarget | null => {
     const t = line.trim();
     if (
-      !/(?:bacalah|perhatikan|simaklah|cermati|teks|paragraf|bacaan|puisi|dialog|surat|cerita|kutipan|tabel|gambar|infografis|pantun)\b/i.test(
+      !/(?:bacalah|perhatikan|simaklah|cermatilah|cermati|teks|paragraf|bacaan|puisi|dialog|percakapan|surat|cerita|dongeng|kutipan|wacana|tabel|gambar|infografis|pantun|ilustrasi)\b/i.test(
         t
       )
     ) {
       return null;
     }
+
+    // 1. Range form: "nomor 1-25", "soal no. 3 s.d. 10", "nomor 4 hingga 30" (NO 20-item span limit!)
     const rangeMatch = t.match(
-      /(?:soal|nomor|no\.?)\s*(\d{1,3})\s*(?:-|–|—|s\.?\s*d\.?|sampai|hingga)\s*(\d{1,3})/i
+      /(?:soal|nomor|no\.?)\s*(\d{1,3})\s*(?:-|–|—|s\.?\s*d\.?|sampai(?:\s+dengan)?|hingga)\s*(\d{1,3})/i
     );
     if (rangeMatch) {
       const a = parseInt(rangeMatch[1], 10);
       const b = parseInt(rangeMatch[2], 10);
-      if (!isNaN(a) && !isNaN(b) && b >= a && b - a <= 20) {
+      if (!isNaN(a) && !isNaN(b) && a >= 1 && b >= a && b <= 300) {
         return { start: a, end: b };
       }
     }
+
+    // 2. Discrete list form: "soal nomor 1, 2, dan 3" or "nomor 4 dan 5"
+    const listMatch = t.match(
+      /(?:soal|nomor|no\.?)\s*((?:\d{1,3}\s*[,;/]\s*)+(?:\s*(?:dan|&|serta)\s*)?\d{1,3}|\d{1,3}\s+(?:dan|&|serta)\s+\d{1,3})/i
+    );
+    if (listMatch) {
+      const nums = Array.from(
+        new Set(
+          (listMatch[1].match(/\d{1,3}/g) || [])
+            .map((s) => parseInt(s, 10))
+            .filter((n) => !isNaN(n) && n >= 1 && n <= 300)
+        )
+      ).sort((a, b) => a - b);
+      if (nums.length >= 2) {
+        return { start: nums[0], end: nums[nums.length - 1], numbers: nums };
+      }
+    }
+
+    // 3. Single-question directive: "untuk menjawab soal nomor 5"
+    const singleMatch = t.match(
+      /(?:untuk\s+menjawab|bagi)\s+(?:soal|pertanyaan)\s+(?:nomor|no\.?)?\s*(\d{1,3})\b/i
+    );
+    if (singleMatch) {
+      const n = parseInt(singleMatch[1], 10);
+      if (!isNaN(n) && n >= 1 && n <= 300) {
+        return { start: n, end: n, numbers: [n] };
+      }
+    }
+
     return null;
   };
 
+  // No 180-char limit — long introductory passage instructions/paragraphs are always accepted.
   const isPassageIntroLine = (line: string): boolean => {
     const t = line.trim();
-    return (
-      /(?:^|\s)(?:bacalah|perhatikan|simaklah|cermatilah|cermati)\s+(?:teks|paragraf|bacaan|puisi|dialog|percakapan|surat|cerita|dongeng|kutipan|wacana|pantun|tabel|gambar|infografis|data|kalimat|pernyataan|penggalan|ilustrasi)\b/i.test(
-        t
-      ) && t.length <= 180
+    if (!t) return false;
+    return /(?:^|\s)(?:bacalah|perhatikan|simaklah|cermatilah|cermati|amati)\s+(?:teks|paragraf|bacaan|puisi|dialog|percakapan|surat|cerita|dongeng|kutipan|wacana|pantun|tabel|gambar|infografis|data|kalimat|pernyataan|penggalan|ilustrasi|artikel|berita)\b/i.test(
+      t
     );
   };
 
@@ -978,12 +1160,22 @@ export function parseQuestionsFromRawText(
     if (!t) return false;
     return (
       /[:：]\s*$/.test(t) ||
-      /(?:perhatikan|bacalah|cermati|amati)\s+(?:pernyataan|kalimat|data|tabel|ciri|langkah|hal|urutan|fakta|contoh|poin)\b/i.test(
+      /(?:perhatikan|bacalah|cermati|amati)\s+(?:pernyataan|kalimat|data|tabel|ciri|langkah|hal|urutan|fakta|contoh|poin|unsur|komponen)\b/i.test(
         t
       ) ||
-      /(?:pernyataan|kalimat|langkah|ciri|hal|poin)\s+(?:berikut|di\s+bawah)\b/i.test(t)
+      /(?:pernyataan|kalimat|langkah|ciri|hal|poin|unsur|komponen)\s+(?:berikut|di\s+bawah)\b/i.test(t)
     );
   };
+
+  const isMetadataLine = (line: string): boolean =>
+    /^(?:Kunci\s*Jawaban|Jawab(?:an)?\s*Benar|Kunci|Jawaban|Answer|Key|Jwb|Pembahasan|Penjelasan|Explanation|Catatan|Petunjuk|Hint|Tips|Clue)[ \t]*[:=]/i.test(
+      line.trim()
+    );
+
+  const isOptionLineCandidate = (line: string): boolean =>
+    /^[ \t]*\*?(?:[A-E][\.\)\:]|[a-e][\)\:]|\[[A-Ea-e]\]|\([A-Ea-e]\)|[○●☐☑✓✔□■•])[ \t]+\S/.test(
+      line
+    );
 
   // Detect Question Start Lines strictly (prevent "10.000", "1.500", "07:30", "(1) Di Pulau Sumatra..." from creating fake questions!)
   const isQuestionStart = (line: string): boolean => {
@@ -1010,15 +1202,7 @@ export function parseQuestionsFromRawText(
   };
 
   const blockHasOptionsOrKey = (blockLines: string[]): boolean =>
-    blockLines.some(
-      (bl) =>
-        /^[ \t]*\*?(?:[A-E][\.\)\:]|[a-e][\)\:]|\[[A-Ea-e]\]|\([A-Ea-e]\)|[○●☐☑✓□])[ \t]+\S/.test(
-          bl
-        ) ||
-        /^(?:Kunci\s*Jawaban|Jawab(?:an)?\s*Benar|Kunci|Jawaban|Answer|Key|Jwb)[ \t]*[:=]/i.test(
-          bl
-        )
-    );
+    blockLines.some((bl) => isOptionLineCandidate(bl) || isMetadataLine(bl));
 
   // Filter out top document banners and general instructions before question 1
   const isDocumentMetadata = (line: string): boolean => {
@@ -1048,154 +1232,263 @@ export function parseQuestionsFromRawText(
     rawLines: string[];
   }
 
+  // Strict State Machine for splitting raw document lines into reading passages & independent question blocks
+  type ParserState = 'PREAMBLE' | 'PASSAGE' | 'QUESTION_STEM' | 'OPTIONS' | 'METADATA';
+
   const questionBlocks: RawQuestionBlock[] = [];
+  let state: ParserState = 'PREAMBLE';
   let currentBlockLines: string[] = [];
   let currentSectionType: QuestionType | null = null;
   let currentQuestionNum: number | null = null;
+  let lastTopLevelQuestionNum = 0;
   let sectionJustChanged = false;
   let hasFoundFirstQuestion = false;
+  let inEmbeddedList = false;
+  let nextEmbeddedListNum = 0;
+  let inPassageEmbeddedList = false;
+  let nextPassageEmbeddedListNum = 0;
 
-  // Reading passages that appear BEFORE question 1 or BETWEEN questions for a question range (e.g. "nomor 1-3")
-  let collectingPassage = false;
+  // Reading passages that appear BEFORE question 1 or BETWEEN questions for a range/list of questions
   let passageLinesBuffer: string[] = [];
-  let passageTargetRange: { start: number; end: number } | null = null;
-  const rangedPassages: { start: number; end: number; text: string }[] = [];
+  let passageTargetRange: PassageTarget | null = null;
+  const rangedPassages: { target: PassageTarget; text: string }[] = [];
   let preFirstQuestionPassage: string[] = [];
 
-  const flushPassageBuffer = () => {
-    if (passageLinesBuffer.length === 0) return;
-    const joined = passageLinesBuffer.join('\n').trim();
-    if (!joined) {
-      passageLinesBuffer = [];
-      collectingPassage = false;
-      passageTargetRange = null;
-      return;
+  const getLastNonEmptyLine = (arr: string[]): string => {
+    for (let i = arr.length - 1; i >= 0; i--) {
+      if (arr[i].trim()) return arr[i];
     }
-    if (passageTargetRange) {
-      rangedPassages.push({ ...passageTargetRange, text: joined });
-    } else if (!hasFoundFirstQuestion) {
-      preFirstQuestionPassage.push(joined);
-    } else {
-      // Attach orphaned inter-question passage to the next question
-      rangedPassages.push({
-        start: (currentQuestionNum ?? questionBlocks.length) + 1,
-        end: (currentQuestionNum ?? questionBlocks.length) + 1,
-        text: joined,
+    return '';
+  };
+
+  const commitCurrentBlock = () => {
+    while (currentBlockLines.length > 0 && !currentBlockLines[currentBlockLines.length - 1].trim()) {
+      currentBlockLines.pop();
+    }
+    if (currentBlockLines.length > 0) {
+      questionBlocks.push({
+        questionNumber: currentQuestionNum ?? undefined,
+        sectionType: currentSectionType,
+        rawLines: currentBlockLines,
       });
+      if (currentQuestionNum !== null) {
+        lastTopLevelQuestionNum = Math.max(lastTopLevelQuestionNum, currentQuestionNum);
+      }
+      currentBlockLines = [];
+    }
+    inEmbeddedList = false;
+    nextEmbeddedListNum = 0;
+  };
+
+  const flushPassageBuffer = () => {
+    while (passageLinesBuffer.length > 0 && !passageLinesBuffer[passageLinesBuffer.length - 1].trim()) {
+      passageLinesBuffer.pop();
+    }
+    const joined = passageLinesBuffer
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    if (joined) {
+      if (passageTargetRange) {
+        rangedPassages.push({ target: passageTargetRange, text: joined });
+      } else if (!hasFoundFirstQuestion) {
+        preFirstQuestionPassage.push(joined);
+      } else {
+        const nextNum = Math.max(lastTopLevelQuestionNum, currentQuestionNum ?? 0) + 1;
+        rangedPassages.push({
+          target: { start: nextNum, end: nextNum },
+          text: joined,
+        });
+      }
     }
     passageLinesBuffer = [];
-    collectingPassage = false;
     passageTargetRange = null;
+    inPassageEmbeddedList = false;
+    nextPassageEmbeddedListNum = 0;
   };
 
   for (const line of lines) {
     const trimmed = line.trim();
-    if (!trimmed) continue;
 
-    // 1. Check if this line is a Section Header
+    // Preserve blank-line paragraph breaks inside PASSAGE and QUESTION_STEM states
+    if (!trimmed) {
+      if (state === 'PASSAGE' && passageLinesBuffer.length > 0) {
+        if (passageLinesBuffer[passageLinesBuffer.length - 1] !== '') {
+          passageLinesBuffer.push('');
+        }
+      } else if (state === 'QUESTION_STEM' && currentBlockLines.length > 0) {
+        if (currentBlockLines[currentBlockLines.length - 1] !== '') {
+          currentBlockLines.push('');
+        }
+      }
+      continue;
+    }
+
+    // 1. Section Header always transitions back to PREAMBLE (or starts a new typed section)
     const sectionType = isSectionHeader(trimmed);
     if (sectionType) {
       flushPassageBuffer();
-      if (currentBlockLines.length > 0) {
-        questionBlocks.push({
-          questionNumber: currentQuestionNum ?? undefined,
-          sectionType: currentSectionType,
-          rawLines: currentBlockLines,
-        });
-        currentBlockLines = [];
-      }
+      commitCurrentBlock();
       currentSectionType = sectionType;
       currentQuestionNum = null;
       sectionJustChanged = true;
+      state = 'PREAMBLE';
       continue;
     }
 
-    // 2. Check standalone reading-passage header BETWEEN questions (after the current question already has options/key)
+    // 2. Standalone reading-passage directive header (PREAMBLE, or after a completed question with OPTIONS/METADATA)
     const passageRange = parsePassageRangeHeader(trimmed);
     if (
       passageRange &&
-      (!hasFoundFirstQuestion || blockHasOptionsOrKey(currentBlockLines)) &&
+      (state === 'PREAMBLE' ||
+        state === 'OPTIONS' ||
+        state === 'METADATA' ||
+        state === 'PASSAGE' ||
+        blockHasOptionsOrKey(currentBlockLines)) &&
       !isQuestionStart(trimmed)
     ) {
       flushPassageBuffer();
-      if (currentBlockLines.length > 0) {
-        questionBlocks.push({
-          questionNumber: currentQuestionNum ?? undefined,
-          sectionType: currentSectionType,
-          rawLines: currentBlockLines,
-        });
-        currentBlockLines = [];
-      }
-      collectingPassage = true;
+      commitCurrentBlock();
+      state = 'PASSAGE';
       passageTargetRange = passageRange;
       passageLinesBuffer = [trimmed];
+      inPassageEmbeddedList = false;
+      nextPassageEmbeddedListNum = 0;
       continue;
     }
 
-    // 3. Check Question Start (with smart protection for embedded numbered lists inside reading passages!)
+    // 3. Evaluate candidate top-level question start using strict state rules
     const candidateStartsQuestion = isQuestionStart(trimmed);
     if (candidateStartsQuestion) {
       const candNum = extractLeadingQuestionNumber(trimmed);
-      const prevLineInBlock =
-        currentBlockLines.length > 0 ? currentBlockLines[currentBlockLines.length - 1] : '';
-      const currentHasOptsOrKey = blockHasOptionsOrKey(currentBlockLines);
+      const isExplicitQuestionKeyword =
+        /^(?:Soal|Pertanyaan|No\.?|Nomor|Butir|Q\.?)\s*(?:ke-?)?\d{1,3}/i.test(trimmed);
+      const isWaygroundHeader =
+        /^\d{1,3}[\.\)\:]\s*(?:MULTIPLE\s+CHOICE|MULTI[- ]?SELECT|CHECKBOX|TRUE\s*\/?\s*FALSE|FILL\s+IN\s+THE\s+BLANK|SHORT\s+ANSWER|OPEN[- ]?ENDED)\b/i.test(
+          trimmed
+        );
 
-      // Protect embedded numbered lists inside an unfinished question block (no options/key yet):
-      // e.g. "5. Perhatikan pernyataan berikut:\n1. Cepat\n2. Tepat\nPernyataan yang benar..."
-      const looksLikeEmbeddedList =
-        hasFoundFirstQuestion &&
+      // 3a. Distinguish embedded numbered list inside an active PASSAGE
+      if (state === 'PASSAGE' && !isExplicitQuestionKeyword && !isWaygroundHeader && candNum !== null) {
+        const prevPassageLine = getLastNonEmptyLine(passageLinesBuffer);
+        const matchesPassageTarget = passageTargetRange
+          ? passageTargetMatches(passageTargetRange, candNum)
+          : false;
+        const passageListFollows =
+          inPassageEmbeddedList && candNum === nextPassageEmbeddedListNum && !matchesPassageTarget;
+        const passageListStarts =
+          candNum === 1 &&
+          ((passageTargetRange && passageTargetRange.start > 1) ||
+            isEmbeddedListLeadIn(prevPassageLine) ||
+            (!passageTargetRange && lastTopLevelQuestionNum >= 1));
+
+        const embeddedInsidePassage =
+          (passageTargetRange && candNum < passageTargetRange.start) ||
+          passageListFollows ||
+          passageListStarts ||
+          (isEmbeddedListLeadIn(prevPassageLine) && !matchesPassageTarget && candNum !== lastTopLevelQuestionNum + 1);
+
+        if (embeddedInsidePassage) {
+          passageLinesBuffer.push(trimmed);
+          inPassageEmbeddedList = true;
+          nextPassageEmbeddedListNum = candNum + 1;
+          continue;
+        }
+      }
+
+      // 3b. Distinguish embedded numbered statement/list inside an unfinished QUESTION_STEM (no options/key yet)
+      if (
+        state === 'QUESTION_STEM' &&
         currentBlockLines.length > 0 &&
         !sectionJustChanged &&
-        !currentHasOptsOrKey &&
+        !isExplicitQuestionKeyword &&
+        !isWaygroundHeader &&
         candNum !== null &&
-        currentQuestionNum !== null &&
-        ((candNum === 1 && currentQuestionNum > 1) ||
-          (candNum <= currentQuestionNum && isEmbeddedListLeadIn(prevLineInBlock)) ||
-          (candNum < currentQuestionNum && candNum <= 6 && !/MULTIPLE\s+CHOICE|TRUE\s*\/?\s*FALSE|FILL\s+IN/i.test(trimmed)));
+        currentQuestionNum !== null
+      ) {
+        const prevStemLine = getLastNonEmptyLine(currentBlockLines);
+        const continuesActiveEmbeddedList =
+          inEmbeddedList &&
+          candNum === nextEmbeddedListNum &&
+          !(candNum === currentQuestionNum + 1 && !isEmbeddedListLeadIn(prevStemLine) && prevStemLine.endsWith('?'));
+        const startsRestartedEmbeddedList =
+          (candNum === 1 && currentQuestionNum > 1) ||
+          (candNum === 1 && isEmbeddedListLeadIn(prevStemLine)) ||
+          (candNum <= currentQuestionNum && isEmbeddedListLeadIn(prevStemLine));
+        const looksLikeSubListNumber =
+          candNum < currentQuestionNum && candNum <= 10;
 
-      if (looksLikeEmbeddedList) {
-        currentBlockLines.push(trimmed);
-        continue;
+        if (continuesActiveEmbeddedList || startsRestartedEmbeddedList || looksLikeSubListNumber) {
+          currentBlockLines.push(trimmed);
+          inEmbeddedList = true;
+          nextEmbeddedListNum = candNum + 1;
+          continue;
+        }
       }
 
+      // 3c. Otherwise, this is a genuine top-level question start!
       flushPassageBuffer();
+      commitCurrentBlock();
       hasFoundFirstQuestion = true;
       sectionJustChanged = false;
-      if (currentBlockLines.length > 0) {
-        questionBlocks.push({
-          questionNumber: currentQuestionNum ?? undefined,
-          sectionType: currentSectionType,
-          rawLines: currentBlockLines,
-        });
-      }
       currentBlockLines = [trimmed];
       currentQuestionNum = candNum ?? questionBlocks.length + 1;
-    } else if (collectingPassage) {
+      inEmbeddedList = false;
+      nextEmbeddedListNum = 0;
+      state = 'QUESTION_STEM';
+      continue;
+    }
+
+    // 4. Non-question-start lines routed strictly by current parser state
+    if (state === 'PASSAGE') {
       passageLinesBuffer.push(trimmed);
-    } else if (!hasFoundFirstQuestion) {
+      if (isEmbeddedListLeadIn(trimmed)) {
+        inPassageEmbeddedList = false;
+      }
+      continue;
+    }
+
+    if (state === 'PREAMBLE') {
       if (isDocumentMetadata(trimmed)) {
         continue;
       }
-      // Preserve pre-Q1 reading passages instead of silently discarding them!
-      if (isPassageIntroLine(trimmed) || passageLinesBuffer.length > 0) {
-        collectingPassage = true;
-        passageLinesBuffer.push(trimmed);
+      if (isPassageIntroLine(trimmed)) {
+        state = 'PASSAGE';
+        passageTargetRange = null;
+        passageLinesBuffer = [trimmed];
       }
-    } else {
-      if (currentBlockLines.length > 0) {
-        currentBlockLines.push(trimmed);
+      continue;
+    }
+
+    // Inside QUESTION_STEM / OPTIONS / METADATA
+    if (isMetadataLine(trimmed)) {
+      currentBlockLines.push(trimmed);
+      state = 'METADATA';
+      inEmbeddedList = false;
+      continue;
+    }
+
+    if (isOptionLineCandidate(trimmed)) {
+      currentBlockLines.push(trimmed);
+      state = 'OPTIONS';
+      inEmbeddedList = false;
+      continue;
+    }
+
+    if (state === 'QUESTION_STEM') {
+      currentBlockLines.push(trimmed);
+      // A non-numbered prose line ending with '?' or resuming after a list ends the embedded list sequence
+      if (inEmbeddedList && !/^\d{1,3}[\.\)\:]/.test(trimmed) && (trimmed.endsWith('?') || trimmed.length > 60)) {
+        inEmbeddedList = false;
       }
+    } else if (state === 'OPTIONS' || state === 'METADATA') {
+      // Multi-line continuation of the current option / explanation / hint
+      currentBlockLines.push(trimmed);
     }
   }
 
   flushPassageBuffer();
-  if (currentBlockLines.length > 0) {
-    questionBlocks.push({
-      questionNumber: currentQuestionNum ?? undefined,
-      sectionType: currentSectionType,
-      rawLines: currentBlockLines,
-    });
-  }
+  commitCurrentBlock();
 
   // Fallback: If no numbered question blocks found, keep paragraphs connected with their following options instead of splitting passages apart
   if (questionBlocks.length === 0) {
@@ -1231,6 +1524,8 @@ export function parseQuestionsFromRawText(
   }
 
   const questions: Question[] = [];
+  const questionNumbers: number[] = [];
+  const warningQuestions: QuestionParseWarning[] = [];
 
   questionBlocks.forEach((block, index) => {
     const blockLines = block.rawLines;
@@ -1262,6 +1557,14 @@ export function parseQuestionsFromRawText(
     let bulletLetterCode = 65;
 
     for (const line of blockLines) {
+      // Preserve paragraph breaks inside reading passages / question stems
+      if (!line.trim()) {
+        if (lastField === 'question' && questionText && !questionText.endsWith('\n\n')) {
+          questionText += '\n\n';
+        }
+        continue;
+      }
+
       // Skip Wayground/Quizizz timing metadata header line if it appears standalone right after the number
       const strippedWaygroundMeta = line
         .replace(
@@ -1510,20 +1813,22 @@ export function parseQuestionsFromRawText(
       } else if (lastField === 'key') {
         // Ignore unexpected trailing junk only if clearly separate; otherwise skip
       } else {
-        questionText += '\n' + line;
+        questionText = questionText.endsWith('\n\n')
+          ? questionText + line
+          : questionText + '\n' + line;
         lastField = 'question';
       }
     }
 
     if (!questionText || questionText.trim().length === 0) return;
 
-    // Prepend any matching shared reading passage (e.g. "Bacalah teks berikut untuk menjawab soal nomor 1-3!") without truncating a single word!
+    // Prepend any matching shared reading passage (e.g. "Bacalah teks berikut untuk menjawab soal nomor 1-25!") without truncating a single word!
     const matchingPassages: string[] = [];
     if (index === 0 && preFirstQuestionPassage.length > 0) {
       matchingPassages.push(...preFirstQuestionPassage);
     }
     for (const rp of rangedPassages) {
-      if (questionNumber >= rp.start && questionNumber <= rp.end) {
+      if (passageTargetMatches(rp.target, questionNumber)) {
         matchingPassages.push(rp.text);
       }
     }
@@ -1607,15 +1912,17 @@ export function parseQuestionsFromRawText(
     let correctIndex = 0;
     let correctIndices: number[] | undefined = undefined;
     let isTrue = true;
-    let correctAnswer = detectedKey || 'A';
+    let correctAnswer = detectedKey || '';
     let acceptableAnswers: string[] | undefined = undefined;
     let matchingPairs: MatchingPair[] | undefined = undefined;
+    let hasDetectedKeyOrMark = Boolean(detectedKey.trim());
 
-    // Helper: deduplicate repeated option letters (e.g. faux-bold PDF duplication) and keep A-E slots aligned!
+    // Helper: deduplicate repeated option letters (e.g. faux-bold PDF duplication) and keep A-E slots aligned
+    // WITHOUT fabricating placeholder text like "Opsi C", "Opsi D", "Pilihan C", "Pilihan D"!
     const normalizeRawOptions = () => {
       if (rawOptions.length === 0) {
         return {
-          finalOpts: ['Pilihan A', 'Pilihan B', 'Pilihan C', 'Pilihan D'],
+          finalOpts: [] as string[],
           slotEntries: [] as ({ letter: string; text: string; isMarkedCorrect?: boolean } | null)[],
         };
       }
@@ -1660,8 +1967,8 @@ export function parseQuestionsFromRawText(
       const presentCodes = Array.from(byLetter.keys())
         .map((l) => l.charCodeAt(0))
         .filter((c) => c >= 65 && c <= 69);
-      const maxCode = presentCodes.length > 0 ? Math.max(...presentCodes) : 68;
-      const targetLen = Math.min(5, Math.max(4, maxCode - 65 + 1));
+      const maxCode = presentCodes.length > 0 ? Math.max(...presentCodes) : 64;
+      const targetLen = maxCode >= 65 ? Math.min(5, maxCode - 65 + 1) : 0;
 
       const finalOpts: string[] = [];
       const slotEntries: ({ letter: string; text: string; isMarkedCorrect?: boolean } | null)[] = [];
@@ -1669,7 +1976,8 @@ export function parseQuestionsFromRawText(
         const slotKey = String.fromCharCode(65 + i);
         const entry = byLetter.get(slotKey) || null;
         slotEntries.push(entry);
-        finalOpts.push(entry ? entry.text : `Pilihan ${slotKey}`);
+        // Preserve empty string '' for skipped middle slot so letter alignment (e.g. D stays index 3) is intact without fake placeholder labels
+        finalOpts.push(entry ? entry.text : '');
       }
 
       return { finalOpts, slotEntries };
@@ -1686,18 +1994,23 @@ export function parseQuestionsFromRawText(
 
       if (markedIndices.length > 0) {
         correctIndices = markedIndices;
+        hasDetectedKeyOrMark = true;
       } else {
         const letters = detectedKey.toUpperCase().match(/\b[A-E]\b/g) || [];
-        if (letters.length > 0) {
+        if (letters.length > 0 && options.length > 0) {
           correctIndices = Array.from(
             new Set(letters.map((l) => l.charCodeAt(0) - 65).filter((i) => i < options!.length))
           );
+          hasDetectedKeyOrMark = correctIndices.length > 0;
         } else {
-          correctIndices = [0, 1];
+          correctIndices = [];
         }
       }
-      correctIndex = correctIndices[0] || 0;
-      correctAnswer = correctIndices.map((i) => options![i] || `Pilihan ${String.fromCharCode(65 + i)}`).join(', ');
+      correctIndex = correctIndices[0] ?? 0;
+      correctAnswer = correctIndices
+        .map((i) => options![i])
+        .filter((val) => Boolean(val && val.trim()))
+        .join(', ');
     } else if (type === 'multiple_choice') {
       const { finalOpts, slotEntries } = normalizeRawOptions();
       options = finalOpts;
@@ -1706,7 +2019,8 @@ export function parseQuestionsFromRawText(
       const markedIdx = slotEntries.findIndex((o) => Boolean(o?.isMarkedCorrect));
       if (markedIdx >= 0) {
         correctIndex = markedIdx;
-      } else {
+        hasDetectedKeyOrMark = true;
+      } else if (options.length > 0) {
         // Match explicit letter token (e.g. "B", "B.", "(B)", "Opsi B", "Jawaban B") — NOT arbitrary answer text starting with B/C/D!
         const trimmedKey = detectedKey.trim();
         const letterTokenMatch = trimmedKey.match(/^(?:opsi|pilihan|jawaban|kunci)?\s*[\(\[]?\s*([A-E])\s*[\)\.\]]?$/i);
@@ -1715,29 +2029,34 @@ export function parseQuestionsFromRawText(
         if (letterTokenMatch) {
           const idx = letterTokenMatch[1].toUpperCase().charCodeAt(0) - 65;
           correctIndex = idx < options.length ? idx : 0;
+          hasDetectedKeyOrMark = idx < options.length;
         } else if (numTokenMatch) {
           const idx = Number(numTokenMatch[1]);
           correctIndex = idx < options.length ? idx : 0;
-        } else {
+          hasDetectedKeyOrMark = idx < options.length;
+        } else if (trimmedKey) {
           // Check if key matches option text
           const found = options.findIndex(
-            (o) => o.toLowerCase().trim() === trimmedKey.toLowerCase()
+            (o) => o && o.toLowerCase().trim() === trimmedKey.toLowerCase()
           );
           if (found >= 0) {
             correctIndex = found;
+            hasDetectedKeyOrMark = true;
           } else {
             // Check leading option prefix like "B. Jawaban benar"
             const leadingMatch = trimmedKey.match(/^([A-E])[\.\)]\s+/i);
             if (leadingMatch) {
               const idx = leadingMatch[1].toUpperCase().charCodeAt(0) - 65;
               correctIndex = idx < options.length ? idx : 0;
+              hasDetectedKeyOrMark = idx < options.length;
             } else {
               correctIndex = 0;
+              hasDetectedKeyOrMark = false;
             }
           }
         }
       }
-      correctAnswer = options[correctIndex] || options[0];
+      correctAnswer = options.length > 0 ? options[correctIndex] ?? '' : '';
     } else if (type === 'true_false') {
       options = ['Benar', 'Salah'];
       const keyLow = detectedKey.toLowerCase().trim();
@@ -1749,10 +2068,15 @@ export function parseQuestionsFromRawText(
         (keyLow === 'b' && rawOptions[1]?.text.toLowerCase().includes('salah'))
       ) {
         isTrue = false;
+        hasDetectedKeyOrMark = true;
+      } else if (keyLow) {
+        isTrue = true;
+        hasDetectedKeyOrMark = true;
       } else {
         isTrue = true;
+        hasDetectedKeyOrMark = false;
       }
-      correctAnswer = isTrue ? 'Benar' : 'Salah';
+      correctAnswer = hasDetectedKeyOrMark ? (isTrue ? 'Benar' : 'Salah') : '';
     } else if (type === 'matching') {
       const rawPairStr = detectedKey || questionText;
       const pairTokens = rawPairStr.split(/[;\n]/).map((t) => t.trim()).filter(Boolean);
@@ -1769,19 +2093,15 @@ export function parseQuestionsFromRawText(
         }
       });
 
-      if (parsedPairs.length >= 2) {
-        matchingPairs = parsedPairs;
-      } else {
-        matchingPairs = [
-          { id: `p1-${index}`, left: 'Konsep A', right: 'Pasangan A' },
-          { id: `p2-${index}`, left: 'Konsep B', right: 'Pasangan B' },
-        ];
-      }
-      correctAnswer = matchingPairs.map((p) => `${p.left} ↔ ${p.right}`).join(', ');
+      matchingPairs = parsedPairs;
+      correctAnswer =
+        matchingPairs.length > 0
+          ? matchingPairs.map((p) => `${p.left} ↔ ${p.right}`).join(', ')
+          : '';
     } else {
       // fill_blank
-      correctAnswer = detectedKey || 'Jawaban Tepat';
-      acceptableAnswers = [correctAnswer, correctAnswer.toLowerCase()];
+      correctAnswer = detectedKey.trim();
+      acceptableAnswers = correctAnswer ? [correctAnswer, correctAnswer.toLowerCase()] : [];
     }
 
     // Clean question text ONLY of explicit standalone metadata lines starting with keyword + ':' or '=' (never truncate mid-sentence quotes!)
@@ -1791,7 +2111,7 @@ export function parseQuestionsFromRawText(
       .replace(/\n{3,}/g, '\n\n')
       .trim();
 
-    questions.push({
+    const builtQuestion: Question = {
       id: `imported-q-${index + 1}-${Date.now()}`,
       type,
       question: questionText,
@@ -1805,8 +2125,27 @@ export function parseQuestionsFromRawText(
       explanation: explanation || 'Pembahasan materi konsep pembelajaran.',
       hint: hint || 'Pahami kata kunci utama pada pertanyaan.',
       anagramWord: 'KUIS',
+    };
+
+    const warningReasons = inspectQuestionParseWarnings(builtQuestion, {
+      missingKey: !hasDetectedKeyOrMark,
     });
+    if (warningReasons.length > 0) {
+      warningQuestions.push({
+        questionIndex: questions.length,
+        questionNumber,
+        reasons: warningReasons,
+      });
+    }
+
+    questionNumbers.push(questionNumber);
+    questions.push(builtQuestion);
   });
+
+  const { expectedCount, missingQuestionNumbers } = computeCountComparison(
+    questionNumbers,
+    questions.length
+  );
 
   const typeBreakdown = {
     multiple_choice: questions.filter((q) => q.type === 'multiple_choice').length,
@@ -1824,16 +2163,180 @@ export function parseQuestionsFromRawText(
     targetClass: 'Kelas 7 SMP',
     difficulty: 'Sedang',
     questions,
-    rawTextPreview: text.slice(0, 1500),
+    rawTextPreview: text,
     sourceFileName: fileName,
     detectedCount: questions.length,
+    expectedCount,
+    missingQuestionNumbers,
+    warningQuestions,
     typeBreakdown,
   };
 }
 
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lsquo;|&rsquo;/gi, "'")
+    .replace(/&ldquo;|&rdquo;/gi, '"')
+    .replace(/&ndash;|&mdash;/gi, '-')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)));
+}
+
+/**
+ * Converts HTML produced by mammoth (Word .docx) into structured plain text while preserving:
+ * - Ordered list numbering (<ol><li> including type="a" / type="A" / start="n")
+ * - Word table rows & multi-column option cells (e.g. <td>A.</td><td><p>...</p></td> or side-by-side options)
+ * - Multi-paragraph reading passage breaks (\n\n)
+ */
+export function extractStructuredTextFromWordHtml(rawHtml: string): string {
+  if (!rawHtml) return '';
+
+  let html = rawHtml.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+  // 1. Convert ordered/unordered lists into explicit numbered/bulleted lines (handling nested lists via stack)
+  const listStack: { kind: 'ol' | 'ul'; type: string; counter: number }[] = [];
+  html = html.replace(/<\/?(?:ol|ul|li)\b[^>]*>/gi, (tag) => {
+    const lower = tag.toLowerCase();
+    if (lower.startsWith('<ol')) {
+      const typeMatch = tag.match(/\btype\s*=\s*["']?([aAiI1])["']?/i);
+      const startMatch = tag.match(/\bstart\s*=\s*["']?(\d+)["']?/i);
+      listStack.push({
+        kind: 'ol',
+        type: typeMatch ? typeMatch[1] : '1',
+        counter: startMatch ? Math.max(1, parseInt(startMatch[1], 10)) : 1,
+      });
+      return '\n';
+    }
+    if (lower.startsWith('<ul')) {
+      listStack.push({ kind: 'ul', type: '', counter: 1 });
+      return '\n';
+    }
+    if (lower.startsWith('</ol') || lower.startsWith('</ul')) {
+      listStack.pop();
+      return '\n\n';
+    }
+    if (lower.startsWith('<li')) {
+      const top = listStack[listStack.length - 1];
+      if (!top) return '\n';
+      if (top.kind === 'ol') {
+        const idx = top.counter++;
+        let marker = `${idx}.`;
+        if (top.type === 'a') {
+          marker = `${String.fromCharCode(96 + (((idx - 1) % 26) + 1))}.`;
+        } else if (top.type === 'A') {
+          marker = `${String.fromCharCode(64 + (((idx - 1) % 26) + 1))}.`;
+        }
+        return `\n${marker} `;
+      }
+      return '\n• ';
+    }
+    // </li>
+    return '\n';
+  });
+
+  // 2. Process HTML tables from innermost to outermost so cells & multi-column options remain intact
+  const cleanCellContent = (cellHtml: string): string => {
+    const inner = decodeHtmlEntities(
+      cellHtml
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(?:p|div|h[1-6])>/gi, '\n')
+        .replace(/<[^>]+>/g, '')
+    );
+    const cellLines = inner
+      .split('\n')
+      .map((l) => l.replace(/[ \t]+/g, ' ').trim())
+      .filter(Boolean);
+    if (cellLines.length === 0) return '';
+    // Keep internal multi-line option/question starts separated by newline; join wrapped lines within the same cell
+    const hasEmbeddedMarkers = cellLines.some(
+      (l, i) =>
+        i > 0 &&
+        /^(?:\*?(?:[A-E][\.\)\:]|[a-e][\)\:]|\[[A-Ea-e]\]|\([A-Ea-e]\))|\d{1,3}[\.\)\:])[ \t]+\S/.test(
+          l
+        )
+    );
+    return hasEmbeddedMarkers ? cellLines.join('\n') : cellLines.join(' ');
+  };
+
+  const isMarkerOnlyCell = (s: string): boolean =>
+    /^\*?(?:[A-Ea-e][\.\)\:]|\([A-Ea-e]\)|\[[A-Ea-e]\])$/.test(s.trim());
+  const isNumberOnlyCell = (s: string): boolean =>
+    /^(?:(?:No\.?|Nomor|Soal)\s*)?\d{1,3}[\.\)\:]?$/i.test(s.trim());
+  const startsWithOptionMarker = (s: string): boolean =>
+    /^\*?(?:[A-E][\.\)\:]|[a-e][\)\:]|\[[A-Ea-e]\]|\([A-Ea-e]\))[ \t]+\S/.test(s.trim());
+
+  const processTableBlock = (tableHtml: string): string => {
+    const rowMatches = tableHtml.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) || [];
+    const outputLines: string[] = [];
+
+    for (const rowHtml of rowMatches) {
+      const cellMatches = rowHtml.match(/<(?:td|th)\b[^>]*>[\s\S]*?<\/(?:td|th)>/gi) || [];
+      const rawCells = cellMatches
+        .map((c) => cleanCellContent(c.replace(/^<(?:td|th)\b[^>]*>/i, '').replace(/<\/(?:td|th)>$/i, '')))
+        .filter((c) => c.length > 0);
+
+      if (rawCells.length === 0) continue;
+
+      // Merge paired marker+content cells (e.g. <td>A.</td><td>Teks opsi</td> or <td>1</td><td>Pertanyaan</td>)
+      const mergedCells: string[] = [];
+      for (let i = 0; i < rawCells.length; i++) {
+        const cur = rawCells[i];
+        const next = rawCells[i + 1];
+        if (next && isMarkerOnlyCell(cur)) {
+          mergedCells.push(`${cur} ${next}`);
+          i++;
+        } else if (next && isNumberOnlyCell(cur)) {
+          const formattedNum = /[\.\)\:]$/.test(cur) ? cur : `${cur}.`;
+          mergedCells.push(`${formattedNum} ${next}`);
+          i++;
+        } else {
+          mergedCells.push(cur);
+        }
+      }
+
+      const optionCellCount = mergedCells.filter((c) => startsWithOptionMarker(c)).length;
+      if (optionCellCount >= 2) {
+        // Multi-column option row -> emit each option on its own line so none are merged or lost!
+        mergedCells.forEach((c) => outputLines.push(c));
+      } else {
+        outputLines.push(mergedCells.join(' \t '));
+      }
+    }
+
+    return `\n${outputLines.join('\n')}\n\n`;
+  };
+
+  let prevHtml = '';
+  const innerTableRe = /<table\b[^>]*>(?:(?!<table\b)[\s\S])*?<\/table>/gi;
+  while (html !== prevHtml && innerTableRe.test(html)) {
+    prevHtml = html;
+    innerTableRe.lastIndex = 0;
+    html = html.replace(innerTableRe, (match) => processTableBlock(match));
+  }
+
+  // 3. Convert remaining block elements to newlines preserving double-newline paragraph breaks
+  const text = decodeHtmlEntities(
+    html
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(?:p|div|h[1-6]|blockquote)>/gi, '\n\n')
+      .replace(/<[^>]+>/g, '')
+  );
+
+  return text
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 /**
  * Parse Word (.docx) file using mammoth
- * Converts HTML blocks (<p>, <tr>, <td>, <li>) to structured line breaks to guarantee clean question separation.
+ * Uses extractStructuredTextFromWordHtml to keep ordered lists, multi-column tables, and multi-paragraph passages intact.
  */
 export async function parseWordDocxFile(file: File): Promise<ParsedFileResult> {
   const arrayBuffer = await file.arrayBuffer();
@@ -1842,19 +2345,7 @@ export async function parseWordDocxFile(file: File): Promise<ParsedFileResult> {
 
   try {
     const htmlResult = await mammoth.convertToHtml({ arrayBuffer });
-    const rawHtml = htmlResult.value || '';
-
-    // Convert block elements and table cells to clean line breaks and spaces
-    extractedText = rawHtml
-      .replace(/<\/(td|th)>/gi, ' \t ')
-      .replace(/<\/(tr|p|div|li|h[1-6])>/gi, '\n')
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<[^>]+>/g, '') // strip remaining tags
-      .replace(/&nbsp;/g, ' ')
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"');
+    extractedText = extractStructuredTextFromWordHtml(htmlResult.value || '');
   } catch {
     // Fallback to raw text extraction
     const rawResult = await mammoth.extractRawText({ arrayBuffer });

@@ -805,7 +805,7 @@ export const QuizPlayer: React.FC<Props> = ({
             </span>
           </div>
 
-          <h2 className="text-lg sm:text-2xl font-semibold sm:font-bold text-slate-100 leading-relaxed">
+          <h2 className="text-lg sm:text-2xl font-semibold sm:font-bold text-slate-100 leading-relaxed whitespace-pre-wrap break-words max-h-[45vh] overflow-y-auto pr-2">
             <FormattedText text={currentQuestion.question} />
           </h2>
 

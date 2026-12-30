@@ -53,8 +53,7 @@ export const MemoryMatchGame: React.FC<Props> = ({
       quizSet.questions.forEach((q, idx) => {
         if (rawPairs.length >= 6) return;
         if (q.type !== 'matching') {
-          const shortQ = q.question.length > 40 ? q.question.slice(0, 37) + '...' : q.question;
-          rawPairs.push({ left: shortQ, right: q.correctAnswer, key: `q-${idx}` });
+          rawPairs.push({ left: q.question, right: q.correctAnswer, key: `q-${idx}` });
         }
       });
     }
@@ -230,13 +229,15 @@ export const MemoryMatchGame: React.FC<Props> = ({
               }`}
             >
               {isRevealed ? (
-                <div className="relative">
+                <div className="relative w-full h-full flex items-center justify-center">
                   {card.isMatched && (
-                    <span className="absolute -top-3 -right-3 w-5 h-5 bg-emerald-500 rounded-full flex items-center justify-center text-white">
+                    <span className="absolute -top-2 -right-2 w-5 h-5 bg-emerald-500 rounded-full flex items-center justify-center text-white z-10">
                       <Check className="w-3 h-3 stroke-[3]" />
                     </span>
                   )}
-                  <p className="line-clamp-4 leading-tight">{card.content}</p>
+                  <p className="w-full max-h-full overflow-y-auto break-words whitespace-pre-wrap leading-tight pr-1">
+                    {card.content}
+                  </p>
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-1 opacity-60">
