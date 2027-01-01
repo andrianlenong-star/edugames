@@ -95,14 +95,28 @@ export function inspectQuestionParseWarnings(
 
 function computeCountComparison(
   questionNumbers: number[],
-  detectedCount: number
+  detectedCount: number,
+  declaredCount?: number
 ): { expectedCount: number; missingQuestionNumbers: number[] } {
   const validNums = Array.from(
     new Set(questionNumbers.filter((n) => Number.isInteger(n) && n >= 1 && n <= 300))
   ).sort((a, b) => a - b);
 
+  // Detect multi-section restarted numbering (e.g. Q1..10 then Q1..5 => unique numbers < detectedCount)
+  const hasRestartedNumbering = validNums.length > 0 && detectedCount > validNums[validNums.length - 1];
+
   if (validNums.length === 0) {
-    return { expectedCount: detectedCount, missingQuestionNumbers: [] };
+    return {
+      expectedCount: Math.max(detectedCount, declaredCount || 0),
+      missingQuestionNumbers: [],
+    };
+  }
+
+  if (hasRestartedNumbering) {
+    return {
+      expectedCount: Math.max(detectedCount, declaredCount || 0),
+      missingQuestionNumbers: [],
+    };
   }
 
   const minNum = validNums[0];
@@ -111,18 +125,19 @@ function computeCountComparison(
 
   // Only treat as a sequential gap check when numbering is plausible (starts at 1/2 and doesn't jump to random years)
   if (minNum <= 2 && maxNum <= Math.max(detectedCount * 3, detectedCount + 25)) {
+    const upper = Math.max(maxNum, declaredCount && declaredCount <= 300 ? declaredCount : 0);
     const missing: number[] = [];
-    for (let n = 1; n <= maxNum; n++) {
+    for (let n = 1; n <= upper; n++) {
       if (!numSet.has(n)) missing.push(n);
     }
     return {
-      expectedCount: Math.max(detectedCount, maxNum),
+      expectedCount: Math.max(detectedCount, upper),
       missingQuestionNumbers: missing,
     };
   }
 
   return {
-    expectedCount: Math.max(detectedCount, validNums.length),
+    expectedCount: Math.max(detectedCount, validNums.length, declaredCount || 0),
     missingQuestionNumbers: [],
   };
 }
@@ -849,7 +864,7 @@ export function parseQuestionsFromRawText(
 ): ParsedFileResult {
   const baseTitle = fileName.replace(/\.[^/.]+$/, '').replace(/[_-]/g, ' ');
 
-  // 1. Normalize line endings and whitespace characters
+  // 1. Normalize line endings, whitespace characters, and strip PDF page markers ("-- 1 of 4 --", "Halaman 2 dari 5")
   let text = rawText
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
@@ -859,8 +874,34 @@ export function parseQuestionsFromRawText(
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'");
 
-  // 2. Extract separate bottom answer key table if present at the end of the document
-  // e.g., "\nKUNCI JAWABAN:\n1. A, 2. B, 3. Benar"
+  // Detect optional declared total question count in document header (e.g. "20 Questions", "Jumlah Soal: 20")
+  let declaredQuestionCount: number | undefined;
+  const declaredMatch =
+    text.match(/(?:^|\n)[ \t]*(?:jumlah\s+soal|total\s+soal|banyak\s+soal)[ \t]*[:=]?[ \t]*(\d{1,3})\b/i) ||
+    text.match(/(?:^|\n)[ \t]*(\d{1,3})[ \t]+(?:questions?|butir\s+soal|soal)\b/i);
+  if (declaredMatch) {
+    const n = parseInt(declaredMatch[1], 10);
+    if (!isNaN(n) && n >= 1 && n <= 300) {
+      declaredQuestionCount = n;
+    }
+  }
+
+  // Strip standalone PDF pagination banners (e.g. pdf-parse "-- 1 of 8 --", "Halaman 2 dari 6", "Page 1/4")
+  const isPdfPageFooter = (line: string): boolean => {
+    const t = line.trim();
+    if (!t) return false;
+    return (
+      /^--\s*\d+\s+of\s+\d+\s*--$/i.test(t) ||
+      /^(?:halaman|page|hal\.?)\s*\d+(?:\s*(?:of|dari|\/)\s*\d+)?$/i.test(t)
+    );
+  };
+  text = text
+    .split('\n')
+    .filter((l) => !isPdfPageFooter(l))
+    .join('\n');
+
+  // 2. Extract separate bottom answer key table ONLY if the entire trailing section is strictly answer-key entries
+  // (NEVER truncate mid-document questions Q8-Q20 that follow a Part I key table!)
   const bottomKeyMap = new Map<number, string>();
   const bottomKeyHeaderMatch = text.match(
     /(?:^|\n)[ \t]*(?:KUNCI\s+JAWABAN|KUNCI\s+SOAL|ANSWER\s+KEYS?|KUNCI\s+DAN\s+PEMBAHASAN)[ \t]*(?:[:\-][ \t]*)?(?:\n|$)([\s\S]+)$/i
@@ -868,11 +909,35 @@ export function parseQuestionsFromRawText(
 
   if (bottomKeyHeaderMatch) {
     const bottomKeySection = bottomKeyHeaderMatch[1];
-    const looksLikeInlineQuestions =
-      /\n[ \t]*[A-E][\.\)][ \t]+/.test(bottomKeySection) ||
-      /\n[ \t]*(?:Kunci(?:\s*Jawaban)?|Jawaban(?:\s*Benar)?|Pembahasan)[ \t]*[:=]/i.test(bottomKeySection);
+    const nonEmptyTrailing = bottomKeySection
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
 
-    if (!looksLikeInlineQuestions) {
+    const looksLikeRealQuestionsAfterKey =
+      nonEmptyTrailing.length === 0 ||
+      nonEmptyTrailing.some((l) => {
+        if (/^(?:\*?(?:[A-Ea-e][\.\)\:]|\[[A-Ea-e]\]|\([A-Ea-e]\)|[○●☐☑✓✔□■•]))[ \t]+\S/.test(l)) {
+          return true;
+        }
+        if (/^(?:Kunci(?:\s*Jawaban)?|Jawaban(?:\s*Benar)?|Pembahasan|Penjelasan|Petunjuk)[ \t]*[:=]/i.test(l)) {
+          return true;
+        }
+        if (/^(?:BAGIAN|ROMAWI|PART)\s+(?:[IVX]+|[A-D]|\d+)/i.test(l)) {
+          return true;
+        }
+        // Long prose line or question ending in '?' is NOT a pure answer key entry
+        if (l.includes('?') || l.length > 100) {
+          return true;
+        }
+        // Unnumbered prose sentences (not starting with a number like "1. A")
+        if (!/^(?:No\.?|Nomor)?\s*\d{1,3}[\.\:\)]/i.test(l) && !/^[A-E][\.\)]?$/i.test(l) && l.split(/\s+/).length > 6) {
+          return true;
+        }
+        return false;
+      });
+
+    if (!looksLikeRealQuestionsAfterKey) {
       const keyPairRegex =
         /(?:(?:No\.?|Nomor)?\s*(\d{1,3})[\.\:\)]\s*([^\n;]+?))(?=(?:[ \t]*,?[ \t]*(?:No\.?|Nomor)?\s*\d{1,3}[\.\:\)]\s|[;\n]|$))/gi;
       const parsedPairs: { num: number; val: string }[] = [];
@@ -888,8 +953,82 @@ export function parseQuestionsFromRawText(
         parsedPairs.forEach((p) => bottomKeyMap.set(p.num, p.val));
         text = text.slice(0, bottomKeyHeaderMatch.index);
       }
+    } else if (bottomKeyHeaderMatch.index !== undefined) {
+      // Mid-document key table (e.g. Part I key before Q8-Q20): extract and strip ONLY the header + consecutive pure key lines,
+      // keeping all following questions completely intact!
+      const trailingLines = bottomKeySection.split('\n');
+      const pureKeyLineRe =
+        /^(?:(?:No\.?|Nomor)?\s*\d{1,3}[\.\:\)]\s*(?:[A-E](?![a-z])|Benar|Salah|True|False|[A-E]\s*[\(\[]?[A-E]?[\)\]]?)(?:[ \t,;]+(?:No\.?|Nomor)?\s*\d{1,3}[\.\:\)]\s*(?:[A-E](?![a-z])|Benar|Salah|True|False))*[ \t,.;]*)$/i;
+      let consumedLines = 0;
+      const midKeyPairs: { num: number; val: string }[] = [];
+      let sawKeyLine = false;
+
+      for (let idx = 0; idx < trailingLines.length; idx++) {
+        const lt = trailingLines[idx].trim();
+        if (!lt) {
+          if (sawKeyLine) {
+            // Blank line after key entries: stop if next non-empty line is not a pure key line
+            const nextNonEmpty = trailingLines.slice(idx + 1).find((x) => x.trim().length > 0)?.trim() || '';
+            if (!pureKeyLineRe.test(nextNonEmpty)) {
+              consumedLines = idx + 1;
+              break;
+            }
+          }
+          consumedLines = idx + 1;
+          continue;
+        }
+        if (pureKeyLineRe.test(lt)) {
+          sawKeyLine = true;
+          const pairRe =
+            /(?:No\.?|Nomor)?\s*(\d{1,3})[\.\:\)]\s*([A-E]|Benar|Salah|True|False)(?![a-z])/gi;
+          let pm: RegExpExecArray | null;
+          while ((pm = pairRe.exec(lt)) !== null) {
+            const qNum = parseInt(pm[1], 10);
+            if (!isNaN(qNum) && pm[2]) midKeyPairs.push({ num: qNum, val: pm[2].trim() });
+          }
+          consumedLines = idx + 1;
+        } else {
+          break;
+        }
+      }
+
+      if (midKeyPairs.length > 0) {
+        midKeyPairs.forEach((p) => {
+          if (!bottomKeyMap.has(p.num)) bottomKeyMap.set(p.num, p.val);
+        });
+        const remainingAfterKey = trailingLines.slice(consumedLines).join('\n');
+        text = `${text.slice(0, bottomKeyHeaderMatch.index)}\n\n${remainingAfterKey}`;
+      }
     }
   }
+
+  // 2b. Merge standalone marker lines (e.g. "1.\nPertanyaan..." or "A.\nOpsi A..." or "○\nOpsi...")
+  // Very common in Word-to-PDF, Canva, and Google Docs exports!
+  const rawLinesPre = text.split('\n');
+  const mergedMarkerLines: string[] = [];
+  const standaloneQMarkerRe = /^(?:(?:Soal|Pertanyaan|No\.?|Nomor|Butir)\s*(?:ke-?)?\d{1,3}[\.\:\)]?|\d{1,3}[\.\)\:])$/i;
+  const standaloneOptMarkerRe = /^(?:\*?(?:[A-Ea-e][\.\)\:]|\([A-Ea-e]\)|\[[A-Ea-e]\])|[○●☐☑✓✔□■•])$/;
+
+  for (let i = 0; i < rawLinesPre.length; i++) {
+    const trimmed = rawLinesPre[i].trim();
+    if (standaloneQMarkerRe.test(trimmed) || standaloneOptMarkerRe.test(trimmed)) {
+      let nextIdx = i + 1;
+      while (nextIdx < rawLinesPre.length && !rawLinesPre[nextIdx].trim()) {
+        nextIdx++;
+      }
+      if (nextIdx < rawLinesPre.length) {
+        const nextTrimmed = rawLinesPre[nextIdx].trim();
+        // Only merge if the next line is NOT itself another marker or section header
+        if (!standaloneQMarkerRe.test(nextTrimmed) && !standaloneOptMarkerRe.test(nextTrimmed)) {
+          mergedMarkerLines.push(`${trimmed} ${nextTrimmed}`);
+          i = nextIdx;
+          continue;
+        }
+      }
+    }
+    mergedMarkerLines.push(rawLinesPre[i]);
+  }
+  text = mergedMarkerLines.join('\n');
 
   // 3. Ensure explicit section headers have clear preceding newlines
   text = text.replace(
@@ -898,45 +1037,145 @@ export function parseQuestionsFromRawText(
   );
 
   // 4. Ensure explicit question labels WITH delimiter (e.g. "Soal 1:", "Nomor 2.", "No. 3)") have clear preceding newlines
-  // without breaking mid-sentence references like "pernyataan nomor 1 manakah" or "soal nomor 1-25" or inline (1)/(2) lists.
+  // without breaking mid-sentence references like "bacaan panjang nomor 1:", "pernyataan nomor 1 manakah", or "soal nomor 1-25".
+  const NON_QUESTION_LABEL_PREFIX_RE =
+    /(?:^|\b)(?:bacaan|teks|paragraf|kalimat|pernyataan|gambar|tabel|grafik|bagian|data|langkah|poin|urutan|huruf|angka|contoh|pilihan|opsi|ilustrasi|cerita|puisi|dialog|surat|wacana|pantun|kutipan|panjang|pendek|pada|di|ke|dari|yang|dan|atau|untuk|adalah|berdasarkan|sesuai)[ \t]*$/i;
+
   text = text.replace(
     /([^\n\r])[ \t]+(?=(?:(?:Soal|Pertanyaan|Nomor|Butir)\s+(?:ke-?\d+|\d+)[\.\:\)]|No\.?\s*\d{1,3}[\.\:\)])\s+[^\n\r])/gi,
-    '$1\n'
+    (match, prevChar, offset, full) => {
+      const before = full.slice(Math.max(0, offset - 35), offset + 1);
+      if (NON_QUESTION_LABEL_PREFIX_RE.test(before)) {
+        return match;
+      }
+      return `${prevChar}\n`;
+    }
   );
 
-  // 5. Ensure inline/2-column options A-E (uppercase, plus unambiguous lowercase paren/bracket or multi-space dot markers) have clear preceding newlines.
-  // Preserves Indonesian abbreviations like "a.l.", "s.d.", "d.a." and prose like "Vitamin A".
+  // 5. Shared guards against false splits on abbreviations and name initials ("B. J. Habibie", "H. B. Jassin", "Dr. A. Yani", "a.l.", "s.d.")
   const NON_OPTION_PREFIX_RE =
-    /(?:Vitamin|Huruf|Golongan|Kelas|Blok|Tipe|Bagian|Poin|Opsi|Pilihan|Ruang|Kelompok|Grup|Tabel|Gambar|Lampiran|Seksi|Bab|Subbab|Halaman)\s*$/i;
+    /(?:Vitamin|Huruf|Golongan|Kelas|Blok|Tipe|Bagian|Poin|Opsi|Pilihan|Ruang|Kelompok|Grup|Tabel|Gambar|Lampiran|Seksi|Bab|Subbab|Halaman|Dr\.?|Prof\.?|Ir\.?|Mr\.?|Mrs\.?|Ms\.?|H\.?|Hj\.?|KH\.?|Ust\.?|Jl\.?|Rp\.?|oleh|karya|milik|bersama|menurut|bapak|ibu|pak|bu|sdr\.?|tn\.?|ny\.?)\s*$/i;
   const LOWER_ABBREV_PREFIX_RE = /(?:^|[\s(])[a-z]\.\s*$/i;
+  const UPPER_INITIAL_PREFIX_RE = /(?:^|[\s(])[A-Z]\.\s*$/;
+
+  const isLikelyInitialOrName = (before: string, rest: string, markerRaw: string): boolean => {
+    if (NON_OPTION_PREFIX_RE.test(before)) return true;
+    if (LOWER_ABBREV_PREFIX_RE.test(before)) return true;
+    // Uppercase dot marker followed by another capital initial (e.g. "B. J. Habibie") or preceded by one (e.g. "H. B. Jassin")
+    if (/^[A-E]\.$/.test(markerRaw.trim())) {
+      if (UPPER_INITIAL_PREFIX_RE.test(before)) return true;
+      if (/^[A-Z]\.(?:\s|$)/.test(rest.trim())) return true;
+    }
+    // Avoid splitting standalone math/list phrases like "(a) dan (b)" or "antara (a)"
+    if (
+      /^\([a-e]\)[ \t]+(?:dan|atau|serta)\b/i.test(rest) ||
+      (/(?:^|\s)(?:dan|atau|serta|antara|maupun|hingga|sampai|dengan|dari|ke|pada|untuk)$/i.test(before) &&
+        /^\([a-e]\)/i.test(rest))
+    ) {
+      return true;
+    }
+    return false;
+  };
 
   const isLineStartingWithOption = (lineStr: string): boolean =>
-    /^[ \t]*\*?(?:[A-Ea-e][\.\)]|\([A-Ea-e]\)|\[[A-Ea-e]\])[ \t]+/.test(lineStr);
+    /^[ \t]*(?:\*?(?:[A-Ea-e][\.\)\:]|\([A-Ea-e]\)|\[[A-Ea-e]\])|[○●☐☑✓✔□■•])[ \t]*\S/.test(lineStr);
 
-  // Split line-by-line so we know whether the line itself starts with an option marker (safer for trailing commas & sequential lowercase options).
+  // 5-pre. De-interleave 2-column wrapped options BEFORE line-splitting!
+  // Example:
+  //   A. Teks fiksi berisi cerita khayalan yang \t B. Teks fiksi selalu memuat data statistik
+  //   dikarang oleh penulis berdasarkan imajinasi \t penelitian ilmiah yang sangat akurat
+  //   \t (optional right-only continuation)
+  // Emits complete Option A (both lines joined), then complete Option B (both lines joined)!
+  const splitTwoColumns = (rawLine: string): [string, string] | null => {
+    const tabIdx = rawLine.indexOf('\t');
+    if (tabIdx >= 0) {
+      const left = rawLine.slice(0, tabIdx).trim();
+      const right = rawLine.slice(tabIdx + 1).replace(/\t/g, ' ').trim();
+      if (left || right) return [left, right];
+      return null;
+    }
+    // Fallback for 3+ spaces gap inside plain text (PDF/Word 2-column layout without tabs)
+    const spaceGapMatch = rawLine.match(/^(.+?)[ \t]{3,}(\S.*)$/);
+    if (spaceGapMatch) {
+      return [spaceGapMatch[1].trim(), spaceGapMatch[2].trim()];
+    }
+    return null;
+  };
+
+  const startsWithBulletOpt = (s: string): boolean =>
+    /^[ \t]*[○●☐☑✓✔□■•][ \t]+\S/.test(s);
+
+  const startsWithStrictOpt = (s: string): boolean =>
+    /^[ \t]*\*?(?:[A-E][\.\)\:]|[a-e][\.\)\:]|\[[A-Ea-e]\]|\([A-Ea-e]\))[ \t]+\S/.test(s) ||
+    startsWithBulletOpt(s);
+
+  const deinterleavedLines: string[] = [];
+  const preSplitLines = text.split('\n');
+  for (let i = 0; i < preSplitLines.length; i++) {
+    const curLine = preSplitLines[i];
+    const cols = splitTwoColumns(curLine);
+    if (cols && startsWithStrictOpt(cols[0]) && startsWithStrictOpt(cols[1])) {
+      // Collect paired wrapped continuation lines until next option/question/metadata/blank line
+      const leftParts = [cols[0]];
+      const rightParts = [cols[1]];
+      let j = i + 1;
+      while (j < preSplitLines.length) {
+        const nextRaw = preSplitLines[j];
+        const nextTrim = nextRaw.trim();
+        if (!nextTrim) break;
+        if (startsWithStrictOpt(nextTrim)) break;
+        if (/^(?:\d{1,3}[\.\)\:]|Soal\s+\d+|Nomor\s+\d+|No\.?\s*\d+)/i.test(nextTrim)) break;
+        if (/^(?:Kunci\s*Jawaban|Jawab(?:an)?\s*Benar|Kunci|Jawaban|Answer|Key|Jwb|Pembahasan|Penjelasan|Petunjuk|Hint)[ \t]*[:=]/i.test(nextTrim)) {
+          break;
+        }
+        if (/^(?:bacalah|perhatikan|simaklah|cermatilah|cermati)\s+(?:teks|paragraf|bacaan|puisi|dialog|cerita|kutipan)\b/i.test(nextTrim)) {
+          break;
+        }
+        const nextCols = splitTwoColumns(nextRaw);
+        if (nextCols) {
+          if (nextCols[0]) leftParts.push(nextCols[0]);
+          if (nextCols[1]) rightParts.push(nextCols[1]);
+          j++;
+        } else if (/^\t/.test(nextRaw)) {
+          rightParts.push(nextTrim);
+          j++;
+        } else {
+          // Single-column wrapped continuation right after a 2-column option pair belongs to the right option only
+          // if the previous right line looks unfinished and left ended with punctuation; otherwise we stop so we don't misassign.
+          const leftEnded = /[.!?]$/.test(leftParts[leftParts.length - 1]);
+          const rightEnded = /[.!?]$/.test(rightParts[rightParts.length - 1]);
+          if (leftEnded && !rightEnded) {
+            rightParts.push(nextTrim);
+            j++;
+          } else if (!leftEnded && rightEnded) {
+            leftParts.push(nextTrim);
+            j++;
+          } else {
+            break;
+          }
+        }
+      }
+      deinterleavedLines.push(leftParts.join(' ').replace(/\s+/g, ' ').trim());
+      deinterleavedLines.push(rightParts.join(' ').replace(/\s+/g, ' ').trim());
+      i = j - 1;
+      continue;
+    }
+    deinterleavedLines.push(curLine);
+  }
+  text = deinterleavedLines.join('\n');
+
+  // 5b. Split remaining inline/same-line options A-E (and bullet circles ○/☐/✓) onto separate lines
   text = text
     .split('\n')
     .map((rawLine) => {
       const lineStartsOpt = isLineStartingWithOption(rawLine);
 
-      // 5a. Uppercase A-E (., ), [], ()) and lowercase unambiguous a-e (), [], ())
+      // Uppercase A-E (., ), [], ()) and lowercase unambiguous a-e (), [], ())
       let updated = rawLine.replace(
-        /([^\n\r])[ \t]+(?=(?:\*?[A-E][\.\)]|\*?[a-e]\)|\*?\[[A-Ea-e]\]|\*?\([A-Ea-e]\))[ \t]+[^\n\r])/g,
-        (match, prevChar, offset, full) => {
+        /([^\n\r])[ \t]+(?=((?:\*?[A-E][\.\)]|\*?[a-e]\)|\*?\[[A-Ea-e]\]|\*?\([A-Ea-e]\)))[ \t]+([^\n\r]*))/g,
+        (match, prevChar, marker, rest, offset, full) => {
           const before = full.slice(Math.max(0, offset - 35), offset + 1);
-          const rest = full.slice(offset + match.length);
-          if (NON_OPTION_PREFIX_RE.test(before)) return match;
-          // Guard against "s. d. " / "a. n. "
-          if (LOWER_ABBREV_PREFIX_RE.test(before)) return match;
-          // Avoid splitting standalone math/list phrases like "(a) dan (b)" or "antara (a)"
-          if (
-            /^\([a-e]\)[ \t]+(?:dan|atau|serta)\b/i.test(rest) ||
-            (/(?:^|\s)(?:dan|atau|serta|antara|maupun|hingga|sampai|dengan|dari|ke|pada|untuk)$/i.test(before) &&
-              /^\([a-e]\)/i.test(rest))
-          ) {
-            return match;
-          }
-          // When splitting inside an option line on a comma delimiter (e.g. "struktur, b) Untuk..."), trim the separator comma
+          if (isLikelyInitialOrName(before, rest, marker)) return match;
           if (lineStartsOpt && prevChar === ',') {
             return '\n';
           }
@@ -944,12 +1183,12 @@ export function parseQuestionsFromRawText(
         }
       );
 
-      // 5b. Comma-adjacent inline lowercase/uppercase paren/bracket options without space (e.g. "struktur,b) Untuk...")
+      // Comma-adjacent inline lowercase/uppercase paren/bracket options without space (e.g. "struktur,b) Untuk...")
       updated = updated.replace(
-        /([,;])[ \t]*(?=(?:\*?[a-e]\)|\*?\[[A-Ea-e]\]|\*?\([A-Ea-e]\))[ \t]+[^\n\r])/g,
-        (match, prevChar, offset, full) => {
+        /([,;])[ \t]*(?=((?:\*?[a-e]\)|\*?\[[A-Ea-e]\]|\*?\([A-Ea-e]\)))[ \t]+([^\n\r]*))/g,
+        (match, prevChar, marker, rest, offset, full) => {
           const before = full.slice(Math.max(0, offset - 35), offset + 1);
-          if (NON_OPTION_PREFIX_RE.test(before)) return match;
+          if (isLikelyInitialOrName(before, rest, marker)) return match;
           if (lineStartsOpt && prevChar === ',') {
             return '\n';
           }
@@ -957,23 +1196,24 @@ export function parseQuestionsFromRawText(
         }
       );
 
-      // 5c. Lowercase dot options (a. ...   b. ...) separated by tabs or 2+ spaces (typical Word/PDF 2-column extraction)
+      // Lowercase dot options (a. ...   b. ...) or inline bullet circles (○ ... \t ○ ...) separated by tabs or 2+ spaces
       updated = updated
         .split('\n')
-        .map((subLine) =>
-          subLine.replace(
-            /([^\n\r])(?:[ \t]{2,}|\t+)(?=\*?[a-e]\.[ \t]+(?!\w\.)[^\n\r])/g,
-            (match, prevChar, offset, full) => {
+        .map((subLine) => {
+          let s = subLine.replace(
+            /([^\n\r])(?:[ \t]{2,}|\t+)(?=(\*?[a-e]\.)[ \t]+(?!\w\.)([^\n\r]*))/g,
+            (match, prevChar, marker, rest, offset, full) => {
               const before = full.slice(Math.max(0, offset - 35), offset + 1);
-              if (NON_OPTION_PREFIX_RE.test(before)) return match;
-              if (LOWER_ABBREV_PREFIX_RE.test(before)) return match;
+              if (isLikelyInitialOrName(before, rest, marker)) return match;
               if (lineStartsOpt && prevChar === ',') {
                 return '\n';
               }
               return `${prevChar}\n`;
             }
-          )
-        )
+          );
+          s = s.replace(/([^\n\r])(?:[ \t]{2,}|\t+)(?=[○●☐☑✓✔□■][ \t]+\S)/g, '$1\n');
+          return s;
+        })
         .join('\n');
 
       return updated;
@@ -988,16 +1228,26 @@ export function parseQuestionsFromRawText(
 
   const lines = text.split('\n');
 
-  // Detect Section Headers strictly (avoid deleting real question lines that mention "benar atau salah", "pasangkan", "melengkapi", etc.)
+  // Detect Section Headers strictly (including "B. Jawablah...", "II. Isian...", "Bagian B")
   const isSectionHeader = (line: string): QuestionType | null => {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.length > 70) return null;
+    if (!trimmed || trimmed.length > 85) return null;
 
     // Never treat a numbered question or question ending with '?' as a section header
     if (/^\d{1,3}[\.\)]\s+/.test(trimmed)) return null;
     if (trimmed.endsWith('?') || /\.\.\.|…/.test(trimmed)) return null;
 
     const lower = trimmed.toLowerCase();
+
+    // Common Indonesian section instructions like "B. Jawablah pertanyaan berikut dengan tepat!"
+    if (/^(?:(?:bagian|romawi)\s+)?(?:[ivx]+|[a-e])[\.\)\-\:]\s+(?:jawablah|isilah|lengkapi|kerjakan|pilihlah\s+jawaban)/i.test(trimmed)) {
+      if (/isian|isilah|lengkapi/i.test(lower)) return 'fill_blank';
+      if (/jodoh|pasang|cocok/i.test(lower)) return 'matching';
+      if (/benar\s*[\/\-atau\s]+\s*salah/i.test(lower)) return 'true_false';
+      if (/kompleks|lebih\s+dari\s+satu/i.test(lower)) return 'complex_multiple_choice';
+      if (/uraian|essay|jawablah/i.test(lower)) return 'fill_blank';
+      return 'multiple_choice';
+    }
 
     // Reject full prose sentences
     if (
@@ -1037,7 +1287,7 @@ export function parseQuestionsFromRawText(
     }
 
     if (
-      /^(?:soal\s+)?(?:isian\s*singkat|isian|fill\s*in(?:\s+the\s+blanks?)?|jawaban\s*singkat|uraian\s*singkat)(?:\s*\(.*\))?$/i.test(
+      /^(?:soal\s+)?(?:isian\s*singkat|isian|fill\s*in(?:\s+the\s+blanks?)?|jawaban\s*singkat|uraian\s*singkat|uraian|essay)(?:\s*\(.*\))?$/i.test(
         stripped
       )
     ) {
@@ -1173,7 +1423,7 @@ export function parseQuestionsFromRawText(
     );
 
   const isOptionLineCandidate = (line: string): boolean =>
-    /^[ \t]*\*?(?:[A-E][\.\)\:]|[a-e][\)\:]|\[[A-Ea-e]\]|\([A-Ea-e]\)|[○●☐☑✓✔□■•])[ \t]+\S/.test(
+    /^[ \t]*(?:\*?(?:[A-E][\.\)\:]|[a-e][\.\)\:]|\[[A-Ea-e]\]|\([A-Ea-e]\))|[○●☐☑✓✔□■•])[ \t]+\S/.test(
       line
     );
 
@@ -1357,6 +1607,24 @@ export function parseQuestionsFromRawText(
       continue;
     }
 
+    // 2b. Inter-question reading passage intro line WITHOUT explicit range (e.g. "Bacalah teks berikut dengan saksama!" right after Q1's options)
+    if (
+      !passageRange &&
+      (state === 'OPTIONS' || state === 'METADATA') &&
+      isPassageIntroLine(trimmed) &&
+      !isQuestionStart(trimmed) &&
+      !isOptionLineCandidate(trimmed)
+    ) {
+      flushPassageBuffer();
+      commitCurrentBlock();
+      state = 'PASSAGE';
+      passageTargetRange = null;
+      passageLinesBuffer = [trimmed];
+      inPassageEmbeddedList = false;
+      nextPassageEmbeddedListNum = 0;
+      continue;
+    }
+
     // 3. Evaluate candidate top-level question start using strict state rules
     const candidateStartsQuestion = isQuestionStart(trimmed);
     if (candidateStartsQuestion) {
@@ -1407,16 +1675,23 @@ export function parseQuestionsFromRawText(
         currentQuestionNum !== null
       ) {
         const prevStemLine = getLastNonEmptyLine(currentBlockLines);
+        const prevEndedAsQuestion = /\?\s*$/.test(prevStemLine) || /(?:\.\.\.|…)\s*$/.test(prevStemLine);
+        const candLooksLikeStandaloneQuestion = /\?\s*$/.test(trimmed);
         const continuesActiveEmbeddedList =
           inEmbeddedList &&
           candNum === nextEmbeddedListNum &&
-          !(candNum === currentQuestionNum + 1 && !isEmbeddedListLeadIn(prevStemLine) && prevStemLine.endsWith('?'));
+          !(candNum === currentQuestionNum + 1 && !isEmbeddedListLeadIn(prevStemLine) && prevEndedAsQuestion);
         const startsRestartedEmbeddedList =
-          (candNum === 1 && currentQuestionNum > 1) ||
-          (candNum === 1 && isEmbeddedListLeadIn(prevStemLine)) ||
-          (candNum <= currentQuestionNum && isEmbeddedListLeadIn(prevStemLine));
+          !prevEndedAsQuestion &&
+          ((candNum === 1 && currentQuestionNum > 1 && (isEmbeddedListLeadIn(prevStemLine) || !candLooksLikeStandaloneQuestion)) ||
+            (candNum === 1 && isEmbeddedListLeadIn(prevStemLine)) ||
+            (candNum <= currentQuestionNum && isEmbeddedListLeadIn(prevStemLine)));
         const looksLikeSubListNumber =
-          candNum < currentQuestionNum && candNum <= 10;
+          !prevEndedAsQuestion &&
+          !candLooksLikeStandaloneQuestion &&
+          isEmbeddedListLeadIn(prevStemLine) &&
+          candNum < currentQuestionNum &&
+          candNum <= 10;
 
         if (continuesActiveEmbeddedList || startsRestartedEmbeddedList || looksLikeSubListNumber) {
           currentBlockLines.push(trimmed);
@@ -1551,8 +1826,15 @@ export function parseQuestionsFromRawText(
       /^[ \t]*[○●☐☑✓✔□■•][ \t]+\S/.test(bl)
     );
     const hasLetteredOpts = blockLines.some((bl) =>
-      /^[ \t]*\*?(?:[A-E][\.\)\:]|[a-e][\)\:]|\[[A-Ea-e]\]|\([A-Ea-e]\))[ \t]+\S/.test(bl)
+      /^[ \t]*\*?(?:[A-E][\.\)\:]|[a-e][\.\)\:]|\[[A-Ea-e]\]|\([A-Ea-e]\))[ \t]+\S/.test(bl)
     );
+    const blockStandaloneOptLetters = new Set<string>();
+    for (const bl of blockLines) {
+      const lm = bl.match(/^[ \t]*\*?(?:([A-Ea-e])[\.\)\:]|\[([A-Ea-e])\]|\(([A-Ea-e])\))[ \t]+\S/);
+      if (lm) {
+        blockStandaloneOptLetters.add((lm[1] || lm[2] || lm[3]).toUpperCase());
+      }
+    }
     const useBulletFallback = !hasLetteredOpts && bulletOptLines.length >= 2;
     let bulletLetterCode = 65;
 
@@ -1637,16 +1919,17 @@ export function parseQuestionsFromRawText(
       while ((m = inlineOptRegex.exec(line)) !== null) {
         const mIdx = m.index ?? 0;
         const beforeMatch = line.slice(Math.max(0, mIdx - 35), mIdx + 1);
-        if (NON_OPTION_PREFIX_RE.test(beforeMatch)) continue;
-        if (LOWER_ABBREV_PREFIX_RE.test(beforeMatch)) continue;
-        if (
-          m[5] &&
-          /[a-e]/.test(m[5]) &&
-          (/^(?:dan|atau|serta)\b/i.test(m[7].trim()) ||
-            /(?:^|\s)(?:dan|atau|serta|antara|maupun|hingga|sampai|dengan|dari|ke|pada|untuk)\s*$/i.test(beforeMatch))
-        ) {
-          continue;
-        }
+        const markerToken = m[2]
+          ? `${m[2]}.`
+          : m[3]
+          ? `${m[3]})`
+          : m[4]
+          ? `[${m[4]}]`
+          : m[5]
+          ? `(${m[5]})`
+          : `${m[6]}.`;
+        const segRest = m[7] || '';
+        if (isLikelyInitialOrName(beforeMatch, segRest, markerToken)) continue;
         matches.push(m);
       }
 
@@ -1721,8 +2004,19 @@ export function parseQuestionsFromRawText(
             ).toUpperCase();
             const candCode = candidateLetter.charCodeAt(0);
             const beforeSeg = segText.slice(Math.max(0, sm.index - 35), sm.index + 1);
-            if (NON_OPTION_PREFIX_RE.test(beforeSeg)) continue;
-            if (LOWER_ABBREV_PREFIX_RE.test(beforeSeg)) continue;
+            const restSeg = segText.slice(sm.index + sm[0].length);
+            const markerRaw = sm[3]
+              ? `${sm[3]}.`
+              : sm[4]
+              ? `${sm[4]})`
+              : sm[5]
+              ? `[${sm[5]}]`
+              : sm[6]
+              ? `(${sm[6]})`
+              : `${sm[7]}.`;
+            if (isLikelyInitialOrName(beforeSeg, restSeg, markerRaw)) continue;
+            // If this letter already starts its own standalone option line in the same block, do NOT split mid-sentence prose!
+            if (blockStandaloneOptLetters.has(candidateLetter)) continue;
             // Strictly advancing option letter (e.g. A -> B -> C -> D -> E)
             if (candCode >= expectedMinCode && candCode <= Math.min(69, expectedMinCode + 1)) {
               splitPoints.push({
@@ -2144,7 +2438,8 @@ export function parseQuestionsFromRawText(
 
   const { expectedCount, missingQuestionNumbers } = computeCountComparison(
     questionNumbers,
-    questions.length
+    questions.length,
+    declaredQuestionCount
   );
 
   const typeBreakdown = {
@@ -2464,10 +2759,200 @@ function extractTextFromPdfBufferFallback(buffer: ArrayBuffer): string {
   return '';
 }
 
+export interface PdfTextItem {
+  y: number;
+  x: number;
+  width: number;
+  height: number;
+  str: string;
+}
+
+/**
+ * Reconstructs clean reading-order text from PDF.js text items on a single page:
+ * - Deduplicates faux-bold overlapping items tightly
+ * - Preserves paragraph spacing (\n\n) based on median line height gap
+ * - Detects true 2-column question pages and reads left column top-to-bottom BEFORE right column
+ * - Preserves 2-column option alignment (\t) including right-only wrapped continuations
+ */
+export function reconstructPdfPageText(rawItems: PdfTextItem[]): string {
+  if (!rawItems || rawItems.length === 0) return '';
+
+  // 1. Deduplicate faux-bold / shadow-rendered duplicate PDF items at nearly identical (x, y) coordinates
+  const items: PdfTextItem[] = [];
+  for (const cur of rawItems) {
+    const isDuplicate = items.some(
+      (prev) =>
+        prev.str === cur.str &&
+        Math.abs(prev.y - cur.y) <= Math.max(1.5, cur.height * 0.2) &&
+        Math.abs(prev.x - cur.x) <= Math.max(1.5, cur.height * 0.2)
+    );
+    if (!isDuplicate) {
+      items.push(cur);
+    }
+  }
+
+  // Compute approximate page bounds for column analysis
+  const minX = Math.min(...items.map((i) => i.x));
+  const maxX = Math.max(...items.map((i) => i.x + i.width));
+  const pageWidth = Math.max(1, maxX - minX);
+  const midX = minX + pageWidth * 0.48;
+
+  // 2. Group into horizontal lines with font-height-aware Y tolerance
+  const sortedByY = [...items].sort((a, b) => b.y - a.y);
+
+  const lineGroups: { refY: number; refH: number; items: PdfTextItem[] }[] = [];
+  for (const it of sortedByY) {
+    let matchedGroup: { refY: number; refH: number; items: PdfTextItem[] } | null = null;
+    for (let g = lineGroups.length - 1; g >= Math.max(0, lineGroups.length - 5); g--) {
+      const grp = lineGroups[g];
+      const tol = Math.max(3.5, Math.min(grp.refH, it.height) * 0.45);
+      if (Math.abs(it.y - grp.refY) <= tol) {
+        matchedGroup = grp;
+        break;
+      }
+    }
+    if (matchedGroup) {
+      matchedGroup.items.push(it);
+    } else {
+      lineGroups.push({ refY: it.y, refH: it.height, items: [it] });
+    }
+  }
+
+  lineGroups.sort((a, b) => b.refY - a.refY);
+
+  // Helper to serialize one group of items (optionally detecting 2-column tab gap)
+  const formatLineItems = (grpItems: PdfTextItem[]): { text: string; startX: number; hasTab: boolean; rightStartX: number | null } => {
+    const sorted = [...grpItems].sort((a, b) => a.x - b.x);
+    let lineStr = '';
+    let prevEnd = 0;
+    let prevItem: PdfTextItem | null = null;
+    let hasTab = false;
+    let rightStartX: number | null = null;
+
+    for (const it of sorted) {
+      if (prevItem) {
+        if (it.str === prevItem.str && it.x <= prevItem.x + Math.max(2, prevItem.width * 0.35)) {
+          continue;
+        }
+        const gap = it.x - prevEnd;
+        const colThreshold = Math.max(24, prevItem.height * 2.2);
+        if (gap > colThreshold) {
+          lineStr += ' \t ';
+          hasTab = true;
+          if (rightStartX === null) rightStartX = it.x;
+        } else if (gap > Math.max(1.2, prevItem.height * 0.15) && !lineStr.endsWith(' ')) {
+          lineStr += ' ';
+        }
+      }
+      lineStr += it.str;
+      prevEnd = Math.max(prevEnd, it.x + it.width);
+      prevItem = it;
+    }
+
+    return {
+      text: lineStr.trim(),
+      startX: sorted[0]?.x ?? 0,
+      hasTab,
+      rightStartX,
+    };
+  };
+
+  // Detect true 2-column question layout (distinct left & right columns containing question starts, separated by a gutter)
+  const formattedLines = lineGroups.map((g) => ({
+    y: g.refY,
+    h: g.refH,
+    ...formatLineItems(g.items),
+  })).filter((l) => l.text.length > 0);
+
+  let leftQuestionStarts = 0;
+  let rightQuestionStarts = 0;
+  const qMarkerRe = /^\d{1,3}[\.\)\:]\s+\S/;
+  for (const grp of lineGroups) {
+    const leftItems = grp.items.filter((i) => i.x + i.width <= midX + 8);
+    const rightItems = grp.items.filter((i) => i.x >= midX - 8);
+    if (leftItems.length > 0 && rightItems.length > 0) {
+      const lTxt = formatLineItems(leftItems).text;
+      const rTxt = formatLineItems(rightItems).text;
+      if (qMarkerRe.test(lTxt)) leftQuestionStarts++;
+      if (qMarkerRe.test(rTxt)) rightQuestionStarts++;
+    }
+  }
+
+  // Only split the whole page vertically when BOTH columns clearly contain question starts (not 2-column options!)
+  if (leftQuestionStarts >= 2 && rightQuestionStarts >= 2) {
+    const leftLines = lineGroups
+      .map((g) => ({ y: g.refY, h: g.refH, txt: formatLineItems(g.items.filter((i) => i.x + i.width <= midX + 8)).text }))
+      .filter((l) => l.txt.length > 0);
+    const rightLines = lineGroups
+      .map((g) => ({ y: g.refY, h: g.refH, txt: formatLineItems(g.items.filter((i) => i.x >= midX - 8)).text }))
+      .filter((l) => l.txt.length > 0);
+    const joinWithParaBreaks = (arr: { y: number; h: number; txt: string }[]) => {
+      if (arr.length === 0) return '';
+      const gaps: number[] = [];
+      for (let i = 1; i < arr.length; i++) {
+        const g = arr[i - 1].y - arr[i].y;
+        if (g > 2 && g < arr[i].h * 4) gaps.push(g);
+      }
+      gaps.sort((a, b) => a - b);
+      const med = gaps.length > 0 ? gaps[Math.floor(gaps.length / 2)] : 14;
+      const out: string[] = [arr[0].txt];
+      for (let i = 1; i < arr.length; i++) {
+        if (arr[i - 1].y - arr[i].y > med * 1.45) out.push('');
+        out.push(arr[i].txt);
+      }
+      return out.join('\n');
+    };
+    return `${joinWithParaBreaks(leftLines)}\n\n${joinWithParaBreaks(rightLines)}`;
+  }
+
+  // Normal single-column (possibly with 2-column options!) flow with paragraph break preservation
+  const yGaps: number[] = [];
+  for (let i = 1; i < formattedLines.length; i++) {
+    const gap = formattedLines[i - 1].y - formattedLines[i].y;
+    if (gap > 2 && gap < formattedLines[i].h * 4) {
+      yGaps.push(gap);
+    }
+  }
+  yGaps.sort((a, b) => a - b);
+  const medianLineGap = yGaps.length > 0 ? yGaps[Math.floor(yGaps.length / 2)] : 14;
+
+  const outLines: string[] = [];
+  let activeRightColX: number | null = null;
+
+  for (let i = 0; i < formattedLines.length; i++) {
+    const cur = formattedLines[i];
+    if (i > 0) {
+      const yGap = formattedLines[i - 1].y - cur.y;
+      if (yGap > medianLineGap * 1.45) {
+        outLines.push('');
+        activeRightColX = null;
+      }
+    }
+
+    if (cur.hasTab && cur.rightStartX !== null) {
+      activeRightColX = cur.rightStartX;
+      outLines.push(cur.text);
+    } else if (
+      activeRightColX !== null &&
+      cur.startX >= activeRightColX - 18 &&
+      Math.abs(cur.startX - activeRightColX) <= pageWidth * 0.25
+    ) {
+      // Right-column-only wrapped option continuation! Prefix with '\t' so de-interleaver appends it to right option
+      outLines.push(`\t${cur.text}`);
+    } else {
+      outLines.push(cur.text);
+      if (qMarkerRe.test(cur.text)) {
+        activeRightColX = null;
+      }
+    }
+  }
+
+  return outLines.join('\n').trim();
+}
+
 /**
  * Parse PDF file (.pdf)
- * Deduplicates faux-bold/overlapping text items, uses font-scaled line tolerance,
- * and preserves horizontal column gaps so 2-column options remain cleanly separated.
+ * Uses reconstructPdfPageText (PDF.js) with server-side pdf-parse fallback and picks the richer extraction if needed.
  */
 export async function parsePdfDocumentFile(file: File): Promise<ParsedFileResult> {
   const arrayBuffer = await file.arrayBuffer();
@@ -2478,109 +2963,46 @@ export async function parsePdfDocumentFile(file: File): Promise<ParsedFileResult
     const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
     const pdfDoc = await loadingTask.promise;
 
+    const pagesText: string[] = [];
     for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
       const page = await pdfDoc.getPage(pageNum);
       const textContent = await page.getTextContent();
 
-      interface TextLineItem {
-        y: number;
-        x: number;
-        width: number;
-        height: number;
-        str: string;
-      }
-
-      const rawItems: TextLineItem[] = [];
-
+      const rawItems: PdfTextItem[] = [];
       for (const item of textContent.items as any[]) {
         const str = cleanStr(item.str);
         if (!str) continue;
         const x = item.transform ? Number(item.transform[4]) : 0;
         const y = item.transform ? Number(item.transform[5]) : 0;
-        const fontSize = item.transform ? Math.abs(Number(item.transform[0])) || Math.abs(Number(item.transform[3])) || 10 : 10;
+        const fontSize = item.transform
+          ? Math.abs(Number(item.transform[0])) || Math.abs(Number(item.transform[3])) || 10
+          : 10;
         const width = Number(item.width) || 0;
         const height = Number(item.height) || fontSize;
         rawItems.push({ x, y, width, height, str });
       }
 
-      // 1. Deduplicate faux-bold / shadow-rendered duplicate PDF items at nearly identical (x, y) coordinates
-      const items: TextLineItem[] = [];
-      for (const cur of rawItems) {
-        const isDuplicate = items.some(
-          (prev) =>
-            prev.str === cur.str &&
-            Math.abs(prev.y - cur.y) <= Math.max(2.5, cur.height * 0.25) &&
-            Math.abs(prev.x - cur.x) <= Math.max(2.5, cur.height * 0.25)
-        );
-        if (!isDuplicate) {
-          items.push(cur);
-        }
+      const pageText = reconstructPdfPageText(rawItems);
+      if (pageText) {
+        pagesText.push(pageText);
       }
-
-      // 2. Group into horizontal lines with font-height-aware Y tolerance
-      items.sort((a, b) => b.y - a.y);
-
-      const lineGroups: { refY: number; refH: number; items: TextLineItem[] }[] = [];
-      for (const it of items) {
-        let matchedGroup: { refY: number; refH: number; items: TextLineItem[] } | null = null;
-        for (let g = lineGroups.length - 1; g >= Math.max(0, lineGroups.length - 5); g--) {
-          const grp = lineGroups[g];
-          const tol = Math.max(4, Math.min(grp.refH, it.height) * 0.45);
-          if (Math.abs(it.y - grp.refY) <= tol) {
-            matchedGroup = grp;
-            break;
-          }
-        }
-        if (matchedGroup) {
-          matchedGroup.items.push(it);
-        } else {
-          lineGroups.push({ refY: it.y, refH: it.height, items: [it] });
-        }
-      }
-
-      lineGroups.sort((a, b) => b.refY - a.refY);
-
-      let pageText = '';
-      for (const grp of lineGroups) {
-        grp.items.sort((a, b) => a.x - b.x);
-        let lineStr = '';
-        let prevEnd = 0;
-        let prevItem: TextLineItem | null = null;
-
-        for (const it of grp.items) {
-          if (prevItem) {
-            // Skip overlapping identical substring artifact (partial faux-bold)
-            if (it.str === prevItem.str && it.x <= prevItem.x + Math.max(3, prevItem.width * 0.35)) {
-              continue;
-            }
-            const gap = it.x - prevEnd;
-            const colThreshold = Math.max(18, prevItem.height * 1.8);
-            if (gap > colThreshold) {
-              lineStr += ' \t ';
-            } else if (gap > Math.max(1.2, prevItem.height * 0.15) && !lineStr.endsWith(' ')) {
-              lineStr += ' ';
-            }
-          }
-          lineStr += it.str;
-          prevEnd = Math.max(prevEnd, it.x + it.width);
-          prevItem = it;
-        }
-
-        if (lineStr.trim()) {
-          pageText += lineStr.trim() + '\n';
-        }
-      }
-
-      fullText += pageText + '\n\n';
     }
+    fullText = pagesText.join('\n\n');
   } catch (pdfJsErr) {
     console.warn('PDF.js reading failed, attempting server-side extractor:', pdfJsErr);
-    // 1. Try server extraction
-    fullText = await extractPdfTextViaServer(file);
-    // 2. If still empty, try client binary extraction
-    if (!fullText || fullText.trim().length < 15) {
-      fullText = extractTextFromPdfBufferFallback(arrayBuffer);
+  }
+
+  // If PDF.js failed OR returned suspiciously tiny text, also try server-side pdf-parse extraction
+  if (!fullText || fullText.trim().length < 80) {
+    const serverText = await extractPdfTextViaServer(file);
+    if (serverText && serverText.trim().length > fullText.trim().length) {
+      fullText = serverText;
     }
+  }
+
+  // Last-resort client binary fallback
+  if (!fullText || fullText.trim().length < 15) {
+    fullText = extractTextFromPdfBufferFallback(arrayBuffer);
   }
 
   if (!fullText || fullText.trim().length < 15) {
